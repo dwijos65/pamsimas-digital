@@ -1,9 +1,8 @@
+import { verifyAdminRequest } from '../../lib/authServer.ts';
 import {
-  extractBearerToken,
   parseJsonBody,
   sanitizePublicSnapshot,
   saveSnapshotToStore,
-  verifyGoogleSheetsAccess,
   type PublicSnapshot,
 } from '../../lib/publicBills.ts';
 
@@ -12,22 +11,23 @@ export default async function handler(req: any, res: any) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const token = extractBearerToken(req.headers?.authorization);
-  if (!token) {
-    return res.status(401).json({ error: 'Diperlukan autentikasi Google.' });
+  const appSession = String(req.headers?.['x-app-session'] || '').trim();
+  const adminCheck = await verifyAdminRequest('', appSession);
+  if (!adminCheck.authorized) {
+    return res.status(403).json({
+      error: adminCheck.reason || 'Hanya Admin yang dapat membagikan data tagihan.',
+    });
   }
 
   const body = parseJsonBody<PublicSnapshot>(req.body);
-  if (!body?.spreadsheetId || !Array.isArray(body.records)) {
-    return res.status(400).json({ error: 'Payload data Google Sheet tidak valid.' });
+  if (!body || !Array.isArray(body.records)) {
+    return res.status(400).json({ error: 'Data tagihan tidak valid.' });
   }
 
-  const isAuthorized = await verifyGoogleSheetsAccess(token, body.spreadsheetId);
-  if (!isAuthorized) {
-    return res.status(403).json({ error: 'Token tidak memiliki akses ke Google Sheet tersebut.' });
-  }
-
-  const sanitized = sanitizePublicSnapshot(body);
+  const sanitized = sanitizePublicSnapshot({
+    ...body,
+    spreadsheetId: String(body.spreadsheetId || 'ttm-buku-desa').trim() || 'ttm-buku-desa',
+  });
   saveSnapshotToStore(sanitized);
 
   return res.status(200).json({

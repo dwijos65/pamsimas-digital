@@ -1,6 +1,6 @@
 {
   "name": "TTM Air Desa",
-  "description": "Aplikasi pencatat meteran air desa TTM untuk 400 pelanggan terhubung Google Sheets dengan halaman admin model Excel dan cek tagihan pelanggan.",
+  "description": "Aplikasi pencatat meteran air desa TTM untuk 400 pelanggan dengan halaman admin model Excel dan cek tagihan pelanggan.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

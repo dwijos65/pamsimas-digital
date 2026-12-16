@@ -45,7 +45,7 @@ export default async function handler(req: any, res: any) {
   if (!sourceSnapshot) {
     return res.status(404).json({
       code: 'NO_SHEET_PUBLISHED',
-      error: 'Data tagihan Google Sheet belum dihubungkan oleh pengurus air desa.',
+      error: 'Data tagihan bulan ini belum dibagikan oleh Admin.',
     });
   }
 

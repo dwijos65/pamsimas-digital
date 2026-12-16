@@ -1,68 +1,56 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { User } from 'firebase/auth';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
-  ArrowDownUp,
   Banknote,
   CalendarClock,
+  CalendarDays,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
-  ExternalLink,
+  Download,
   FileSpreadsheet,
-  FlaskConical,
-  FolderOpen,
   Globe,
-  Link2,
+  KeyRound,
   LogOut,
   MessageCircle,
+  Pencil,
   Plus,
   Printer,
-  RefreshCw,
-  Save,
   Search,
-  ShieldAlert,
+  SlidersHorizontal,
   Trash2,
+  Upload,
+  X,
 } from 'lucide-react';
 import type {
-  ColumnMapping,
   ComputedMeterRow,
+  FineConfig,
+  FineStartTiming,
   MeterRecord,
   PaymentStatus,
   SandboxDataset,
-  SheetMetadata,
 } from '../types/meter';
 import {
   computeMeterRow,
-  createSample3MonthSpreadsheet,
-  createTTM400Spreadsheet,
   DEFAULT_ADMIN_FEE_CONFIG,
   DEFAULT_FINE_CONFIG,
-  DEFAULT_MAPPING,
   DEFAULT_TIER_TARIFF,
-  deleteSheetRow,
-  extractSpreadsheetId,
+  exportRowsToExcel,
+  formatIndonesianDate,
   formatNumber,
   formatRupiah,
-  generateSample3MonthDataset,
   getCurrentIndonesianPeriode,
-  getSpreadsheetMetadata,
-  initializeSheetWith400Template,
-  readSheetData,
-  saveRowsToGoogleSheet,
-  SheetsApiError,
+  getFineTargetMonthInfo,
+  isFineEffectiveOnDate,
+  parseExcelFileToMeterRows,
+  resolveFineEffectiveDate,
 } from '../services/sheets';
-import {
-  FIREBASE_CONSOLE_AUTH_URL,
-  FIREBASE_PROJECT_ID,
-  getCurrentHostname,
-  isExternalHostingDomain,
-  type AuthErrorDiagnosis,
-} from '../services/auth';
+import { getAppSessionToken } from '../services/auth';
+import { AdminAccessModal } from './AdminAccessModal';
 import { ConfirmModal } from './ConfirmModal';
 import { FieldModePage } from './FieldModePage';
-import { GoogleSignInButton } from './GoogleSignInButton';
 import { PaymentModal } from './PaymentModal';
 import { ReceiptPrintModal } from './ReceiptPrintModal';
 import { WhatsAppModal } from './WhatsAppModal';
@@ -79,57 +67,34 @@ interface ConfirmState {
 }
 
 interface AdminSpreadsheetPageProps {
-  isCheckingAuth: boolean;
-  needsAuth: boolean;
-  user: User | null;
-  accessToken: string | null;
-  isLoggingIn: boolean;
-  authNotice: AuthErrorDiagnosis | null;
-  sandboxData: SandboxDataset | null;
+  adminEmail?: string | null;
+  workbook: SandboxDataset | null;
   viewMode?: 'office' | 'field';
   onSwitchToOffice?: () => void;
-  onActivateSandbox: () => void;
-  onUpdateSandboxData: React.Dispatch<React.SetStateAction<SandboxDataset | null>>;
-  onExitSandbox: () => void;
+  onCreateWorkbook: (title: string, defaultPrice: number, periode: string) => void;
+  onActivateSample: () => void;
+  onImportRows: (title: string, periode: string, importedRows: MeterRecord[]) => void;
+  onUpdateWorkbook: React.Dispatch<React.SetStateAction<SandboxDataset | null>>;
+  onResetWorkbook: () => void;
   onGoToCustomer: () => void;
-  onSignIn: () => Promise<void>;
-  onSignInRedirect?: () => Promise<void>;
   onSignOut: () => Promise<void>;
-  onTokenExpired: () => void;
-  onLiveRowsChange: (rows: ComputedMeterRow[] | null, title: string | null) => void;
+  onAuthConfigUpdated?: () => void;
 }
 
-const LAST_SHEET_STORAGE_KEY = 'ttm_last_spreadsheet_id';
-
 export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
-  isCheckingAuth,
-  needsAuth,
-  user,
-  accessToken,
-  isLoggingIn,
-  authNotice,
-  sandboxData,
+  adminEmail = null,
+  workbook,
   viewMode = 'office',
   onSwitchToOffice,
-  onActivateSandbox,
-  onUpdateSandboxData,
-  onExitSandbox,
+  onCreateWorkbook,
+  onActivateSample,
+  onImportRows,
+  onUpdateWorkbook,
+  onResetWorkbook,
   onGoToCustomer,
-  onSignIn,
-  onSignInRedirect,
   onSignOut,
-  onTokenExpired,
-  onLiveRowsChange,
+  onAuthConfigUpdated,
 }) => {
-  // Spreadsheet connection state
-  const [metadata, setMetadata] = useState<SheetMetadata | null>(null);
-  const [activeSheetName, setActiveSheetName] = useState<string>('');
-  const [mapping, setMapping] = useState<ColumnMapping>(DEFAULT_MAPPING);
-  const [rows, setRows] = useState<MeterRecord[]>([]);
-  const [dirtyRowNumbers, setDirtyRowNumbers] = useState<Set<number>>(new Set());
-  const [isSheetEmpty, setIsSheetEmpty] = useState(false);
-  const [needsFineHeaders, setNeedsFineHeaders] = useState(false);
-  const [needsWaHeader, setNeedsWaHeader] = useState(false);
   const [waModalState, setWaModalState] = useState<{
     isOpen: boolean;
     mode: 'customer' | 'report';
@@ -137,23 +102,13 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   }>({ isOpen: false, mode: 'report', customerRow: null });
   const [receiptRow, setReceiptRow] = useState<ComputedMeterRow | null>(null);
   const [paymentRow, setPaymentRow] = useState<ComputedMeterRow | null>(null);
-  const [copiedTextKey, setCopiedTextKey] = useState<'domain' | 'sheetUrl' | null>(null);
+  const [showAdminAccessModal, setShowAdminAccessModal] = useState(false);
+  const [copiedShareUrl, setCopiedShareUrl] = useState(false);
   const [publishedShareUrl, setPublishedShareUrl] = useState<string | null>(null);
-
-  const handleCopyText = async (value: string, key: 'domain' | 'sheetUrl') => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedTextKey(key);
-      window.setTimeout(() => {
-        setCopiedTextKey((prev) => (prev === key ? null : prev));
-      }, 2200);
-    } catch {
-      // Clipboard API unavailable
-    }
-  };
+  const [isPublishing, setIsPublishing] = useState(false);
 
   // Setup inputs
-  const [newSheetTitle, setNewSheetTitle] = useState('TTM Air Desa - Pencatat Meteran');
+  const [newTitle, setNewTitle] = useState('TTM Air Desa - Buku Meteran');
   const [defaultPrice, setDefaultPrice] = useState<number>(DEFAULT_TIER_TARIFF.tier1Price);
   const [tier2Price, setTier2Price] = useState<number>(DEFAULT_TIER_TARIFF.tier2Price);
   const [baseFine, setBaseFine] = useState<number>(DEFAULT_FINE_CONFIG.baseFine);
@@ -163,17 +118,8 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   const [defaultPeriode, setDefaultPeriode] = useState<string>(() =>
     getCurrentIndonesianPeriode()
   );
-  const [connectInput, setConnectInput] = useState('');
-  const [lastSheetId, setLastSheetId] = useState<string>(() => {
-    try {
-      return localStorage.getItem(LAST_SHEET_STORAGE_KEY) || '';
-    } catch {
-      return '';
-    }
-  });
 
   // UI & Grid state
-  const [isLoadingSheet, setIsLoadingSheet] = useState(false);
   const [isMutating, setIsMutating] = useState(false);
   const [statusBanner, setStatusBanner] = useState<{
     type: 'success' | 'error' | 'info';
@@ -202,8 +148,15 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
 
   // Confirmation modal
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
+  const [tableViewMode, setTableViewMode] = useState<'simple' | 'full'>('simple');
+  const [showTariffPanel, setShowTariffPanel] = useState(false);
+  const [showFineSchedulePanel, setShowFineSchedulePanel] = useState(false);
+  const [draftFineTiming, setDraftFineTiming] = useState<FineStartTiming | null>(null);
+  const [draftFineDay, setDraftFineDay] = useState<number>(1);
+  const [editingDraft, setEditingDraft] = useState<MeterRecord | null>(null);
 
   const gridContainerRef = useRef<HTMLDivElement>(null);
+  const csvFileInputRef = useRef<HTMLInputElement>(null);
 
   const activeTariff = useMemo(
     () => ({
@@ -214,11 +167,22 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     [defaultPrice, tier2Price]
   );
 
-  const activeFineConfig = useMemo(
+  const savedFineConfig = workbook?.fineConfig;
+  const effectiveBaseFine = savedFineConfig?.baseFine ?? baseFine;
+
+  const activeFineConfig = useMemo<FineConfig>(
     () => ({
-      baseFine,
+      baseFine: effectiveBaseFine,
+      startTiming: savedFineConfig?.startTiming,
+      startDay: savedFineConfig?.startDay,
+      effectiveStartDate: savedFineConfig?.effectiveStartDate,
     }),
-    [baseFine]
+    [
+      effectiveBaseFine,
+      savedFineConfig?.startTiming,
+      savedFineConfig?.startDay,
+      savedFineConfig?.effectiveStartDate,
+    ]
   );
 
   const activeAdminFeeConfig = useMemo(
@@ -228,44 +192,25 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     [adminFee]
   );
 
-  // Computed rows (Pemakaian, Tagihan Air bertingkat, Biaya Admin, Denda bertingkat, Total Bayar)
+  const activePeriode = workbook?.activePeriode || defaultPeriode;
+  const rows = useMemo(
+    () => (workbook ? workbook.sheetsByName[workbook.activePeriode] || [] : []),
+    [workbook]
+  );
+
   const computedRows = useMemo(
     () =>
       rows.map((r) =>
         computeMeterRow(
           r,
-          dirtyRowNumbers.has(r.sheetRowNumber),
+          false,
           activeTariff,
           activeFineConfig,
           activeAdminFeeConfig
         )
       ),
-    [rows, dirtyRowNumbers, activeTariff, activeFineConfig, activeAdminFeeConfig]
+    [rows, activeTariff, activeFineConfig, activeAdminFeeConfig]
   );
-
-  const isSandboxMode = !metadata && Boolean(sandboxData);
-
-  // Sync active sandbox month rows into local grid state
-  useEffect(() => {
-    if (!metadata && sandboxData) {
-      const activeRows = sandboxData.sheetsByName[sandboxData.activePeriode] || [];
-      setRows(activeRows);
-      setActiveSheetName(sandboxData.activePeriode);
-      setMapping(DEFAULT_MAPPING);
-      setIsSheetEmpty(false);
-      setNeedsFineHeaders(false);
-      setNeedsWaHeader(false);
-      setDirtyRowNumbers(new Set());
-    }
-  }, [metadata, sandboxData]);
-
-  useEffect(() => {
-    if (metadata && computedRows.length > 0) {
-      onLiveRowsChange(computedRows, metadata.title);
-    } else {
-      onLiveRowsChange(null, null);
-    }
-  }, [computedRows, metadata, onLiveRowsChange]);
 
   // Summary KPIs
   const summary = useMemo(() => {
@@ -307,6 +252,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       return (
         row.noMeter.toLowerCase().includes(q) ||
         row.nama.toLowerCase().includes(q) ||
+        row.noWa.toLowerCase().includes(q) ||
         row.alamat.toLowerCase().includes(q)
       );
     });
@@ -319,199 +265,25 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     return filteredRows.slice(start, start + pageSize);
   }, [filteredRows, safePage, pageSize]);
 
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchQuery, filterMode, pageSize]);
-
-  const handleApiError = useCallback(
-    (err: unknown, fallback: string) => {
-      if (err instanceof SheetsApiError && err.status === 401) {
-        setStatusBanner({
-          type: 'error',
-          text: 'Sesi Google Anda berakhir. Silakan masuk ulang dengan Google untuk melanjutkan.',
-        });
-        onTokenExpired();
-        return;
-      }
-      const message = err instanceof Error ? err.message : fallback;
-      setStatusBanner({ type: 'error', text: message });
-    },
-    [onTokenExpired]
-  );
-
-  const loadSheetById = useCallback(
-    async (spreadsheetId: string, preferredSheetName?: string) => {
-      if (!accessToken) return;
-      setIsLoadingSheet(true);
-      setStatusBanner(null);
-
-      try {
-        const meta = await getSpreadsheetMetadata(accessToken, spreadsheetId);
-        if (meta.sheets.length === 0) {
-          throw new Error('Spreadsheet tidak memiliki tab sheet.');
-        }
-
-        const chosenSheet =
-          (preferredSheetName &&
-            meta.sheets.find((s) => s.title === preferredSheetName)?.title) ||
-          meta.sheets[0].title;
-
-        const data = await readSheetData(
-          accessToken,
-          spreadsheetId,
-          chosenSheet,
-          defaultPrice,
-          defaultPeriode
-        );
-
-        setMetadata(meta);
-        setActiveSheetName(chosenSheet);
-        setMapping(data.mapping);
-        setRows(data.rows);
-        setIsSheetEmpty(data.isEmpty);
-        setNeedsFineHeaders(data.missingFineHeaders);
-        setNeedsWaHeader(data.missingWaHeader);
-        setDirtyRowNumbers(new Set());
-
-        try {
-          localStorage.setItem(LAST_SHEET_STORAGE_KEY, spreadsheetId);
-          setLastSheetId(spreadsheetId);
-        } catch {
-          // ignore storage quota errors
-        }
-
-        setStatusBanner({
-          type: 'info',
-          text: `Terhubung ke "${meta.title}" (${chosenSheet}) — ${data.rows.length} pelanggan dimuat.`,
-        });
-      } catch (err) {
-        handleApiError(err, 'Gagal membuka Google Sheet. Pastikan URL/ID benar dan Anda memiliki akses edit.');
-      } finally {
-        setIsLoadingSheet(false);
-      }
-    },
-    [accessToken, defaultPeriode, defaultPrice, handleApiError]
-  );
-
-  const handleConnectExistingSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const id = extractSpreadsheetId(connectInput);
-    if (!id) {
-      setStatusBanner({
-        type: 'error',
-        text: 'Link atau ID Google Sheet tidak valid. Tempel URL lengkap Google Sheets Anda.',
-      });
-      return;
+  const handleCopyShareUrl = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedShareUrl(true);
+      window.setTimeout(() => setCopiedShareUrl(false), 2200);
+    } catch {
+      // Clipboard unavailable
     }
-    loadSheetById(id);
   };
 
-  const handleCreateNewSheetRequest = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!accessToken) return;
-    setConfirmState({
-      title: 'Buat Google Sheet Baru (400 Pelanggan)?',
-      description:
-        'Aplikasi akan membuat file Google Spreadsheet baru di akun Google Anda dengan 400 baris pelanggan (TTM-001 s.d. TTM-400) dan rumus tarif bertingkat otomatis.',
-      details: [
-        `Nama File: ${newSheetTitle.trim() || 'TTM Air Desa - Pencatat Meteran'}`,
-        `Jumlah Baris Awal: 400 pelanggan (TTM-001 sampai TTM-400)`,
-        `Tarif 1–30 m³: ${formatRupiah(defaultPrice)} / m³`,
-        `Tarif 31 m³ ke atas: ${formatRupiah(tier2Price)} / m³`,
-        `Biaya Admin Bulanan: ${formatRupiah(adminFee)} / bulan`,
-        `Periode: ${defaultPeriode}`,
-      ],
-      confirmLabel: 'Konfirmasi & Buat Sheet',
-      action: async () => {
-        const res = await createTTM400Spreadsheet(
-          accessToken,
-          newSheetTitle,
-          defaultPrice,
-          defaultPeriode,
-          activeTariff,
-          activeFineConfig,
-          activeAdminFeeConfig
-        );
-        setMetadata(res.metadata);
-        setActiveSheetName(res.sheetName);
-        setMapping(res.mapping);
-        setRows(res.rows);
-        setIsSheetEmpty(false);
-        setNeedsFineHeaders(false);
-        setNeedsWaHeader(false);
-        setDirtyRowNumbers(new Set());
-
-        try {
-          localStorage.setItem(LAST_SHEET_STORAGE_KEY, res.metadata.spreadsheetId);
-          setLastSheetId(res.metadata.spreadsheetId);
-        } catch {
-          // ignore
-        }
-
-        setStatusBanner({
-          type: 'success',
-          text: `Berhasil membuat Google Sheet "${res.metadata.title}" berisi 400 baris pelanggan.`,
-        });
-      },
-    });
-  };
-
-  const handleInitializeEmptySheetRequest = () => {
-    if (!accessToken || !metadata) return;
-    const sheetInfo = metadata.sheets.find((s) => s.title === activeSheetName);
-    if (!sheetInfo) return;
-
-    setConfirmState({
-      title: 'Isi Template 400 Pelanggan ke Sheet Ini?',
-      description: `Tab "${activeSheetName}" pada "${metadata.title}" akan diisi header standar dan 400 baris pelanggan (TTM-001 s.d. TTM-400).`,
-      details: [
-        `Tarif 1–30 m³: ${formatRupiah(defaultPrice)} / m³`,
-        `Tarif 31 m³ ke atas: ${formatRupiah(tier2Price)} / m³`,
-        `Biaya Admin Bulanan: ${formatRupiah(adminFee)} / bulan`,
-        `Denda bertingkat: 1 bln ${formatRupiah(baseFine)}, 2 bln ${formatRupiah(
-          baseFine * 2
-        )}+${formatRupiah(baseFine)}, 3 bln ${formatRupiah(baseFine * 3)}+${formatRupiah(
-          baseFine
-        )}`,
-        `Periode: ${defaultPeriode}`,
-      ],
-      confirmLabel: 'Konfirmasi & Isi 400 Baris',
-      action: async () => {
-        const res = await initializeSheetWith400Template(
-          accessToken,
-          metadata.spreadsheetId,
-          sheetInfo.sheetId,
-          activeSheetName,
-          sheetInfo.rowCount,
-          defaultPrice,
-          defaultPeriode,
-          activeTariff,
-          activeFineConfig,
-          activeAdminFeeConfig
-        );
-        setMapping(res.mapping);
-        setRows(res.rows);
-        setIsSheetEmpty(false);
-        setNeedsFineHeaders(false);
-        setNeedsWaHeader(false);
-        setDirtyRowNumbers(new Set());
-        setStatusBanner({
-          type: 'success',
-          text: 'Template 400 pelanggan berhasil ditulis ke Google Sheet.',
-        });
-      },
-    });
-  };
-
-  const syncSandboxRows = (updatedRows: MeterRecord[]) => {
-    if (!isSandboxMode) return;
-    onUpdateSandboxData((prev) => {
+  const updateWorkbookRows = (updater: (prevRows: MeterRecord[]) => MeterRecord[]) => {
+    onUpdateWorkbook((prev) => {
       if (!prev) return prev;
+      const currentRows = prev.sheetsByName[prev.activePeriode] || [];
       return {
         ...prev,
         sheetsByName: {
           ...prev.sheetsByName,
-          [prev.activePeriode]: updatedRows,
+          [prev.activePeriode]: updater(currentRows),
         },
       };
     });
@@ -522,24 +294,16 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     field: keyof MeterRecord,
     value: string | number | null
   ) => {
-    setRows((prev) => {
-      const nextRows = prev.map((row) => {
+    updateWorkbookRows((prevRows) =>
+      prevRows.map((row) => {
         if (row.sheetRowNumber !== sheetRowNumber) return row;
-        return {
-          ...row,
-          [field]: value,
-        };
-      });
-      syncSandboxRows(nextRows);
-      return nextRows;
-    });
-    if (!isSandboxMode) {
-      setDirtyRowNumbers((prev) => {
-        const next = new Set(prev);
-        next.add(sheetRowNumber);
-        return next;
-      });
-    }
+        const nextRow = { ...row, [field]: value };
+        if (field === 'meterAkhir' && value === null) {
+          nextRow.status = 'Belum Lunas';
+        }
+        return nextRow;
+      })
+    );
   };
 
   const handleAddRow = () => {
@@ -558,21 +322,9 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       harga: Number(bulkPriceInput) || defaultPrice,
       telatBulan: 0,
       status: 'Belum Lunas',
-      periode: isSandboxMode && sandboxData ? sandboxData.activePeriode : defaultPeriode,
+      periode: activePeriode,
     };
-    setRows((prev) => {
-      const nextRows = [...prev, newRow];
-      syncSandboxRows(nextRows);
-      return nextRows;
-    });
-    if (!isSandboxMode) {
-      setDirtyRowNumbers((prev) => {
-        const next = new Set(prev);
-        next.add(nextSheetRow);
-        return next;
-      });
-    }
-    // Jump to last page so user sees the newly added row
+    updateWorkbookRows((prevRows) => [...prevRows, newRow]);
     const newTotal = filteredRows.length + 1;
     setCurrentPage(Math.max(1, Math.ceil(newTotal / pageSize)));
   };
@@ -594,7 +346,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     ) {
       setStatusBanner({
         type: 'error',
-        text: 'Masukkan nominal tarif, biaya admin, dan denda dasar yang valid.',
+        text: 'Masukkan nominal tarif, biaya admin, dan denda yang valid.',
       });
       return;
     }
@@ -603,383 +355,260 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     setTier2Price(parsed2);
     setBaseFine(parsedFine);
     setAdminFee(parsedAdmin);
-    setRows((prev) => {
-      const nextRows = prev.map((r) => ({ ...r, harga: parsed1 }));
-      syncSandboxRows(nextRows);
-      return nextRows;
+    onUpdateWorkbook((prev) => {
+      if (!prev) return prev;
+      const currentRows = prev.sheetsByName[prev.activePeriode] || [];
+      return {
+        ...prev,
+        fineConfig: {
+          ...prev.fineConfig,
+          baseFine: parsedFine,
+        },
+        sheetsByName: {
+          ...prev.sheetsByName,
+          [prev.activePeriode]: currentRows.map((r) => ({ ...r, harga: parsed1 })),
+        },
+      };
     });
-    if (!isSandboxMode) {
-      setDirtyRowNumbers(new Set(rows.map((r) => r.sheetRowNumber)));
-    }
+    setStatusBanner({
+      type: 'success',
+      text: `Tarif (1–30 m³: ${formatRupiah(parsed1)}, ≥31 m³: ${formatRupiah(
+        parsed2
+      )}), Admin (${formatRupiah(parsedAdmin)}), dan denda (${formatRupiah(
+        parsedFine
+      )}) berhasil diterapkan ke ${rows.length} pelanggan.`,
+    });
+  };
+
+  const handleToggleFineSchedulePanel = () => {
+    setShowFineSchedulePanel((prevOpen) => {
+      const nextOpen = !prevOpen;
+      if (nextOpen) {
+        if (activeFineConfig.startTiming) {
+          setDraftFineTiming(activeFineConfig.startTiming);
+          setDraftFineDay(activeFineConfig.startDay || 1);
+        } else {
+          setDraftFineTiming(null);
+          setDraftFineDay(1);
+        }
+      }
+      return nextOpen;
+    });
+  };
+
+  const handleSelectFineTiming = (timing: FineStartTiming) => {
+    const info = getFineTargetMonthInfo(timing);
+    setDraftFineTiming(timing);
+    setDraftFineDay((prevDay) => Math.max(1, Math.min(info.maxDay, prevDay || 1)));
+  };
+
+  const handleSaveFineSchedule = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draftFineTiming) return;
+    const effectiveDate = resolveFineEffectiveDate(draftFineTiming, draftFineDay);
+    const info = getFineTargetMonthInfo(draftFineTiming);
+    const clampedDay = Math.max(1, Math.min(info.maxDay, draftFineDay));
+
+    onUpdateWorkbook((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        fineConfig: {
+          baseFine: prev.fineConfig?.baseFine ?? effectiveBaseFine,
+          startTiming: draftFineTiming,
+          startDay: clampedDay,
+          effectiveStartDate: effectiveDate,
+        },
+      };
+    });
+
+    setShowFineSchedulePanel(false);
+    setStatusBanner({
+      type: 'success',
+      text: `Jadwal denda disimpan: mulai berlaku ${formatIndonesianDate(effectiveDate)}.`,
+    });
+  };
+
+  const handleClearFineSchedule = () => {
+    onUpdateWorkbook((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        fineConfig: {
+          baseFine: prev.fineConfig?.baseFine ?? effectiveBaseFine,
+        },
+      };
+    });
+    setDraftFineTiming(null);
+    setDraftFineDay(1);
+    setShowFineSchedulePanel(false);
     setStatusBanner({
       type: 'info',
-      text: isSandboxMode
-        ? `Tarif (1–30 m³: ${formatRupiah(parsed1)}, ≥31 m³: ${formatRupiah(
-            parsed2
-          )}), Admin (${formatRupiah(parsedAdmin)}), dan denda (${formatRupiah(
-            parsedFine
-          )}) diterapkan ke ${rows.length} baris ujicoba.`
-        : `Tarif (1–30 m³: ${formatRupiah(parsed1)}, ≥31 m³: ${formatRupiah(
-            parsed2
-          )}), Admin (${formatRupiah(parsedAdmin)}), dan denda (${formatRupiah(
-            parsedFine
-          )}) diterapkan ke ${rows.length} baris. Klik "Simpan ke Sheet" untuk menyimpan.`,
+      text: 'Jadwal penundaan denda dihapus. Denda tunggakan langsung berlaku.',
     });
   };
 
   const handleCloseMonthRequest = () => {
     if (rows.length === 0) return;
     setConfirmState({
-      title: 'Tutup Bulan & Siapkan Periode Baru?',
+      title: 'Tutup Bulan & Buat Periode Baru?',
       description:
-        'Meter Akhir bulan ini akan dipindahkan menjadi Meter Awal untuk bulan baru, kolom Meter Akhir dikosongkan, dan pelanggan yang masih Belum Lunas otomatis bertambah +1 bulan telat.',
+        'Meter Akhir bulan ini akan menjadi Meter Awal bulan baru, kolom Meter Akhir dikosongkan, dan pelanggan yang belum bayar otomatis bertambah +1 bulan telat.',
       details: [
-        `Jumlah pelanggan terdampak: ${rows.length} baris`,
-        `Pelanggan Belum Lunas akan bertambah +1 bulan telat (denda bertingkat otomatis)`,
+        `Jumlah pelanggan: ${rows.length} baris`,
+        `Pelanggan Belum Lunas otomatis bertambah +1 bulan telat`,
         `Pelanggan Lunas tetap 0 bulan telat`,
         `Periode baru: ${nextMonthPeriode}`,
       ],
-      confirmLabel: isSandboxMode
-        ? 'Ya, Terapkan di Mode Ujicoba'
-        : 'Ya, Tutup Bulan & Simpan ke Sheet',
+      confirmLabel: 'Ya, Buat Bulan Baru',
       action: async () => {
         const updatedRows: MeterRecord[] = rows.map((r) => ({
           ...r,
-          meterAwal: r.meterAkhir !== null && r.meterAkhir >= r.meterAwal ? r.meterAkhir : r.meterAwal,
+          meterAwal:
+            r.meterAkhir !== null && r.meterAkhir >= r.meterAwal
+              ? r.meterAkhir
+              : r.meterAwal,
           meterAkhir: null,
           telatBulan: r.status === 'Belum Lunas' ? (r.telatBulan || 0) + 1 : 0,
           status: 'Belum Lunas',
           periode: nextMonthPeriode,
         }));
 
-        if (isSandboxMode) {
-          onUpdateSandboxData((prev) => {
-            if (!prev) return prev;
-            const newPeriodes = prev.periodes.includes(nextMonthPeriode)
-              ? prev.periodes
-              : [...prev.periodes, nextMonthPeriode];
-            return {
-              ...prev,
-              periodes: newPeriodes,
-              activePeriode: nextMonthPeriode,
-              sheetsByName: {
-                ...prev.sheetsByName,
-                [nextMonthPeriode]: updatedRows,
-              },
-            };
-          });
-          setStatusBanner({
-            type: 'success',
-            text: `Periode ujicoba "${nextMonthPeriode}" berhasil dibuat.`,
-          });
-          return;
-        }
-
-        if (!accessToken || !metadata) return;
-        const sheetInfo = metadata.sheets.find((s) => s.title === activeSheetName);
-        if (!sheetInfo) return;
-
-        await saveRowsToGoogleSheet(
-          accessToken,
-          metadata.spreadsheetId,
-          sheetInfo.sheetId,
-          activeSheetName,
-          sheetInfo.rowCount,
-          mapping,
-          updatedRows,
-          activeTariff,
-          activeFineConfig,
-          needsFineHeaders,
-          needsWaHeader,
-          activeAdminFeeConfig
-        );
-
-        setRows(updatedRows);
-        setNeedsFineHeaders(false);
-        setNeedsWaHeader(false);
-        setDirtyRowNumbers(new Set());
+        onUpdateWorkbook((prev) => {
+          if (!prev) return prev;
+          const newPeriodes = prev.periodes.includes(nextMonthPeriode)
+            ? prev.periodes
+            : [...prev.periodes, nextMonthPeriode];
+          return {
+            ...prev,
+            periodes: newPeriodes,
+            activePeriode: nextMonthPeriode,
+            sheetsByName: {
+              ...prev.sheetsByName,
+              [nextMonthPeriode]: updatedRows,
+            },
+          };
+        });
         setStatusBanner({
           type: 'success',
-          text: `Periode "${nextMonthPeriode}" berhasil dimulai dan disimpan ke Google Sheet.`,
+          text: `Periode baru "${nextMonthPeriode}" berhasil dibuat.`,
         });
       },
     });
   };
 
-  const handleSaveToSheetRequest = () => {
-    if (!accessToken || !metadata) return;
-    const sheetInfo = metadata.sheets.find((s) => s.title === activeSheetName);
-    if (!sheetInfo) return;
+  const handlePublishPublic = async () => {
+    if (!workbook || computedRows.length === 0) return;
+    setIsPublishing(true);
+    setStatusBanner(null);
+    try {
+      const appSessionToken = getAppSessionToken();
+      const res = await fetch('/api/public-bills/sync', {
+        method: 'POST',
+        headers: {
+          ...(appSessionToken ? { 'X-App-Session': appSessionToken } : {}),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          spreadsheetId: 'ttm-buku-desa',
+          spreadsheetTitle: workbook.title,
+          sheetName: activePeriode,
+          periode: rows.find((r) => r.periode)?.periode || activePeriode,
+          records: computedRows.map((r) => ({
+            no: r.no,
+            noMeter: r.noMeter,
+            nama: r.nama,
+            alamat: r.alamat,
+            meterAwal: r.meterAwal,
+            meterAkhir: r.meterAkhir,
+            pemakaian: r.pemakaian,
+            harga: r.harga,
+            tagihanAir: r.tagihanAir,
+            biayaAdmin: r.biayaAdmin,
+            telatBulan: r.telatBulan,
+            denda: r.denda,
+            tagihan: r.tagihan,
+            status: r.status,
+            periode: r.periode,
+          })),
+        }),
+      });
 
-    const rowsToSave =
-      dirtyRowNumbers.size > 0
-        ? rows.filter((r) => dirtyRowNumbers.has(r.sheetRowNumber))
-        : rows;
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Gagal membagikan data tagihan.');
+      }
 
-    if (rowsToSave.length === 0) return;
-
-    setConfirmState({
-      title: 'Simpan Perubahan ke Google Sheet?',
-      description: `Data meteran yang diubah akan langsung ditulis dan diperbarui di Google Sheet "${metadata.title}".`,
-      details: [
-        `Tab Sheet: ${activeSheetName}`,
-        `Jumlah baris yang diperbarui: ${rowsToSave.length} baris`,
-        `Rumus tarif bertingkat, biaya admin (${formatRupiah(
-          adminFee
-        )}/bln), & denda (${formatRupiah(baseFine)}) akan diperbarui di Google Sheet.`,
-      ],
-      confirmLabel: 'Konfirmasi & Simpan ke Sheet',
-      action: async () => {
-        await saveRowsToGoogleSheet(
-          accessToken,
-          metadata.spreadsheetId,
-          sheetInfo.sheetId,
-          activeSheetName,
-          sheetInfo.rowCount,
-          mapping,
-          rowsToSave,
-          activeTariff,
-          activeFineConfig,
-          needsFineHeaders,
-          needsWaHeader,
-          activeAdminFeeConfig
-        );
-        setNeedsFineHeaders(false);
-        setNeedsWaHeader(false);
-        setDirtyRowNumbers(new Set());
-        setStatusBanner({
-          type: 'success',
-          text: `${rowsToSave.length} baris berhasil disimpan ke Google Sheet "${metadata.title}".`,
-        });
-      },
-    });
-  };
-
-  const handlePublishPublicRequest = () => {
-    if (!accessToken || !metadata) return;
-    setConfirmState({
-      title: 'Publikasikan Tagihan ke Halaman Pelanggan?',
-      description:
-        'Warga desa akan dapat mengecek tagihan mereka menggunakan Nomor Meter di halaman "Cek Tagihan" tanpa harus login Google.',
-      details: [
-        `Sumber Google Sheet: ${metadata.title} (${activeSheetName})`,
-        `Total data pelanggan: ${computedRows.length} pelanggan`,
-        `Periode aktif: ${rows.find((r) => r.periode)?.periode || defaultPeriode}`,
-      ],
-      confirmLabel: 'Publikasikan Sekarang',
-      action: async () => {
-        const res = await fetch('/api/public-bills/sync', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            spreadsheetId: metadata.spreadsheetId,
-            spreadsheetTitle: metadata.title,
-            sheetName: activeSheetName,
-            periode: rows.find((r) => r.periode)?.periode || defaultPeriode,
-            records: computedRows.map((r) => ({
-              no: r.no,
-              noMeter: r.noMeter,
-              nama: r.nama,
-              alamat: r.alamat,
-              meterAwal: r.meterAwal,
-              meterAkhir: r.meterAkhir,
-              pemakaian: r.pemakaian,
-              harga: r.harga,
-              tagihanAir: r.tagihanAir,
-              biayaAdmin: r.biayaAdmin,
-              telatBulan: r.telatBulan,
-              denda: r.denda,
-              tagihan: r.tagihan,
-              status: r.status,
-              periode: r.periode,
-            })),
-          }),
-        });
-
-        if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
-          throw new Error(data.error || 'Gagal mempublikasikan data tagihan.');
-        }
-
-        const shareParams = new URLSearchParams({
-          page: 'pelanggan',
-          sheetId: metadata.spreadsheetId,
-        });
-        if (activeSheetName) {
-          shareParams.set('sheetName', activeSheetName);
-        }
-        setPublishedShareUrl(`${window.location.origin}/?${shareParams.toString()}`);
-
-        setStatusBanner({
-          type: 'success',
-          text: `Data ${computedRows.length} pelanggan berhasil dipublikasikan ke halaman Cek Tagihan Pelanggan.`,
-        });
-      },
-    });
+      setPublishedShareUrl(`${window.location.origin}/`);
+      setStatusBanner({
+        type: 'success',
+        text: `Data ${computedRows.length} pelanggan berhasil dibagikan. Pelanggan kini bisa langsung mencari tagihan dengan mengetik namanya.`,
+      });
+    } catch (err) {
+      setStatusBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal membagikan data tagihan.',
+      });
+    } finally {
+      setIsPublishing(false);
+    }
   };
 
   const handleDeleteRowRequest = (row: MeterRecord) => {
-    if (isSandboxMode) {
-      setConfirmState({
-        title: `Hapus Pelanggan ${row.noMeter} dari Ujicoba?`,
-        description: 'Baris pelanggan ini akan dihapus dari data contoh sementara.',
-        details: [`No Meter: ${row.noMeter}`, `Nama: ${row.nama || '(Belum diisi)'}`],
-        confirmLabel: 'Hapus Baris',
-        variant: 'danger',
-        action: async () => {
-          const nextRows = rows.filter((r) => r.sheetRowNumber !== row.sheetRowNumber);
-          setRows(nextRows);
-          syncSandboxRows(nextRows);
-          setStatusBanner({
-            type: 'success',
-            text: `Baris ${row.noMeter} dihapus dari data ujicoba.`,
-          });
-        },
-      });
-      return;
-    }
-
-    if (!accessToken || !metadata) return;
-    const sheetInfo = metadata.sheets.find((s) => s.title === activeSheetName);
-    if (!sheetInfo) return;
-
     setConfirmState({
       title: `Hapus Pelanggan ${row.noMeter}?`,
-      description:
-        'Baris pelanggan ini akan dihapus permanen dari Google Sheet. Tindakan ini tidak dapat dibatalkan.',
-      details: [
-        `No Meter: ${row.noMeter}`,
-        `Nama: ${row.nama || '(Belum diisi)'}`,
-        `Baris di Google Sheet: Baris ke-${row.sheetRowNumber}`,
-      ],
-      confirmLabel: 'Hapus Baris Permanen',
+      description: 'Baris pelanggan ini akan dihapus dari daftar bulan ini.',
+      details: [`No Meter: ${row.noMeter}`, `Nama: ${row.nama || '(Belum diisi)'}`],
+      confirmLabel: 'Hapus Baris',
       variant: 'danger',
       action: async () => {
-        await deleteSheetRow(
-          accessToken,
-          metadata.spreadsheetId,
-          sheetInfo.sheetId,
-          row.sheetRowNumber
+        updateWorkbookRows((prevRows) =>
+          prevRows.filter((r) => r.sheetRowNumber !== row.sheetRowNumber)
         );
-        // Reload sheet so row numbers stay synchronized with Google Sheets
-        await loadSheetById(metadata.spreadsheetId, activeSheetName);
         setStatusBanner({
           type: 'success',
-          text: `Baris ${row.noMeter} berhasil dihapus dari Google Sheet.`,
+          text: `Pelanggan ${row.noMeter} berhasil dihapus.`,
         });
       },
     });
   };
 
-  const handleSaveSampleToGoogleSheetRequest = (datasetToSave: SandboxDataset) => {
-    if (!accessToken) return;
-    setConfirmState({
-      title: 'Buat Google Sheet Contoh (10 Pelanggan · 3 Bulan)?',
-      description:
-        'Aplikasi akan membuat Google Spreadsheet baru berisi 3 tab bulan dengan 10 pelanggan contoh lengkap beserta rumus tarif & denda bertingkat.',
-      details: [
-        `Tab Bulan: ${datasetToSave.periodes.join(', ')}`,
-        `Isi tiap tab: 10 pelanggan contoh (Lunas, Belum dicatat, Telat 1, 2, dan 3 bulan)`,
-      ],
-      confirmLabel: 'Konfirmasi & Buat Sheet Contoh',
-      action: async () => {
-        const res = await createSample3MonthSpreadsheet(
-          accessToken,
-          'TTM Air Desa - Ujicoba 10 Pelanggan (3 Bulan)',
-          datasetToSave,
-          activeTariff,
-          activeFineConfig,
-          activeAdminFeeConfig
-        );
-        setMetadata(res.metadata);
-        setActiveSheetName(res.sheetName);
-        setMapping(res.mapping);
-        setRows(res.rows);
-        setIsSheetEmpty(false);
-        setNeedsFineHeaders(false);
-        setNeedsWaHeader(false);
-        setDirtyRowNumbers(new Set());
-        onExitSandbox();
+  const handleExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
 
-        try {
-          localStorage.setItem(LAST_SHEET_STORAGE_KEY, res.metadata.spreadsheetId);
-          setLastSheetId(res.metadata.spreadsheetId);
-        } catch {
-          // ignore
-        }
-
+    try {
+      const parsed = await parseExcelFileToMeterRows(file, defaultPrice, defaultPeriode);
+      if (parsed.length === 0) {
         setStatusBanner({
-          type: 'success',
-          text: `Berhasil membuat Google Sheet contoh "${res.metadata.title}" dengan 3 tab bulan.`,
+          type: 'error',
+          text: 'File Excel kosong atau format kolom tidak terbaca.',
         });
-      },
-    });
+        return;
+      }
+      const cleanName =
+        file.name.replace(/\.(xlsx|xls|csv)$/i, '') || 'Buku Meteran Air';
+      const detectedPeriode = parsed.find((r) => r.periode)?.periode || defaultPeriode;
+      onImportRows(cleanName, detectedPeriode, parsed);
+      setStatusBanner({
+        type: 'success',
+        text: `Berhasil memuat ${parsed.length} pelanggan dari file "${file.name}".`,
+      });
+    } catch {
+      setStatusBanner({
+        type: 'error',
+        text: 'Gagal membaca file Excel. Pastikan file berformat .xlsx, .xls, atau .csv.',
+      });
+    }
   };
 
   const handleSaveFieldMeter = async (sheetRowNumber: number, meterAkhir: number) => {
-    const targetRow = rows.find((r) => r.sheetRowNumber === sheetRowNumber);
-    if (!targetRow) {
-      throw new Error('Data pelanggan tidak ditemukan.');
-    }
-
-    const updatedRecord: MeterRecord = {
-      ...targetRow,
-      meterAkhir,
-    };
-
-    if (isSandboxMode) {
-      const nextRows = rows.map((r) =>
-        r.sheetRowNumber === sheetRowNumber ? updatedRecord : r
-      );
-      setRows(nextRows);
-      syncSandboxRows(nextRows);
-      return;
-    }
-
-    if (!accessToken || !metadata) {
-      throw new Error('Google Sheet belum terhubung.');
-    }
-    const sheetInfo = metadata.sheets.find((s) => s.title === activeSheetName);
-    if (!sheetInfo) {
-      throw new Error('Tab Google Sheet aktif tidak ditemukan.');
-    }
-
-    try {
-      await saveRowsToGoogleSheet(
-        accessToken,
-        metadata.spreadsheetId,
-        sheetInfo.sheetId,
-        activeSheetName,
-        sheetInfo.rowCount,
-        mapping,
-        [updatedRecord],
-        activeTariff,
-        activeFineConfig,
-        needsFineHeaders,
-        needsWaHeader,
-        activeAdminFeeConfig
-      );
-    } catch (err) {
-      if (err instanceof SheetsApiError && err.status === 401) {
-        onTokenExpired();
-        throw new Error('Sesi Google Anda berakhir. Silakan masuk ulang untuk menyimpan ke Sheet.');
-      }
-      throw err;
-    }
-
-    setRows((prev) =>
-      prev.map((r) => (r.sheetRowNumber === sheetRowNumber ? updatedRecord : r))
+    updateWorkbookRows((prevRows) =>
+      prevRows.map((r) =>
+        r.sheetRowNumber === sheetRowNumber ? { ...r, meterAkhir } : r
+      )
     );
-    setNeedsFineHeaders(false);
-    setNeedsWaHeader(false);
-    setDirtyRowNumbers((prev) => {
-      const next = new Set(prev);
-      next.delete(sheetRowNumber);
-      return next;
-    });
   };
 
   const handleConfirmPayment = async (
@@ -998,65 +627,12 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       status: 'Lunas',
     };
 
-    if (isSandboxMode) {
-      const nextRows = rows.map((r) =>
-        r.sheetRowNumber === sheetRowNumber ? updatedRecord : r
-      );
-      setRows(nextRows);
-      syncSandboxRows(nextRows);
-      setStatusBanner({
-        type: 'success',
-        text: `Pembayaran ${updatedRecord.nama || updatedRecord.noMeter} ditandai Lunas.`,
-      });
-      return;
-    }
-
-    if (!accessToken || !metadata) {
-      throw new Error('Google Sheet belum terhubung.');
-    }
-    const sheetInfo = metadata.sheets.find((s) => s.title === activeSheetName);
-    if (!sheetInfo) {
-      throw new Error('Tab Google Sheet aktif tidak ditemukan.');
-    }
-
-    try {
-      await saveRowsToGoogleSheet(
-        accessToken,
-        metadata.spreadsheetId,
-        sheetInfo.sheetId,
-        activeSheetName,
-        sheetInfo.rowCount,
-        mapping,
-        [updatedRecord],
-        activeTariff,
-        activeFineConfig,
-        needsFineHeaders,
-        needsWaHeader,
-        activeAdminFeeConfig
-      );
-    } catch (err) {
-      if (err instanceof SheetsApiError && err.status === 401) {
-        onTokenExpired();
-        throw new Error(
-          'Sesi Google Anda berakhir. Silakan masuk ulang untuk menyimpan pembayaran.'
-        );
-      }
-      throw err;
-    }
-
-    setRows((prev) =>
-      prev.map((r) => (r.sheetRowNumber === sheetRowNumber ? updatedRecord : r))
+    updateWorkbookRows((prevRows) =>
+      prevRows.map((r) => (r.sheetRowNumber === sheetRowNumber ? updatedRecord : r))
     );
-    setNeedsFineHeaders(false);
-    setNeedsWaHeader(false);
-    setDirtyRowNumbers((prev) => {
-      const next = new Set(prev);
-      next.delete(sheetRowNumber);
-      return next;
-    });
     setStatusBanner({
       type: 'success',
-      text: `Pembayaran ${updatedRecord.nama || updatedRecord.noMeter} berhasil disimpan (Lunas) ke Google Sheet.`,
+      text: `Pembayaran ${updatedRecord.nama || updatedRecord.noMeter} ditandai Lunas.`,
     });
   };
 
@@ -1068,7 +644,10 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       setConfirmState(null);
     } catch (err) {
       setConfirmState(null);
-      handleApiError(err, 'Operasi gagal dijalankan.');
+      setStatusBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Operasi gagal dijalankan.',
+      });
     } finally {
       setIsMutating(false);
     }
@@ -1116,230 +695,52 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     }
   };
 
-  // 1. Checking Auth Loading Spinner
-  if (isCheckingAuth) {
-    return (
-      <div className="mx-auto flex max-w-xl flex-col items-center justify-center px-6 py-20 text-center">
-        <div className="h-10 w-10 animate-spin rounded-full border-3 border-blue-200 border-t-blue-700" />
-        <p className="mt-4 text-sm font-medium text-slate-600">
-          Memeriksa koneksi Google Sheets...
-        </p>
-      </div>
-    );
-  }
+  // Hidden file input shared between setup and toolbar
+  const csvFileInput = (
+    <input
+      ref={csvFileInputRef}
+      type="file"
+      accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
+      onChange={handleExcelUpload}
+      className="hidden"
+    />
+  );
 
-  // 2. Signed-Out Connect Screen (Official Google Sign-In Button + Explicit Trial Mode)
-  if (needsAuth && !sandboxData) {
-    return (
-      <div className="mx-auto max-w-2xl px-4 py-12 sm:px-6">
-        <div className="rounded-2xl border border-blue-200 bg-white p-8 shadow-sm">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-700 text-white">
-            <FileSpreadsheet className="h-6 w-6" />
-          </div>
-          <h1 className="mt-5 text-2xl font-bold tracking-tight text-slate-900">
-            Admin Pencatat Meteran Air TTM
-          </h1>
-          <p className="mt-2 text-base leading-relaxed text-slate-600">
-            Masuk dengan akun Google Anda untuk menghubungkan{' '}
-            <strong className="font-semibold text-slate-800">Google Sheets</strong> sebagai
-            penyimpanan data 400 pelanggan air desa.
-          </p>
-
-          <ul className="mt-5 space-y-2.5 border-y border-slate-100 py-5 text-sm text-slate-700">
-            <li className="flex items-start gap-2.5">
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-blue-700" />
-              <span>
-                Buat otomatis Google Sheet baru untuk <strong>400 pelanggan</strong> atau
-                hubungkan file Google Sheet yang sudah ada.
-              </span>
-            </li>
-            <li className="flex items-start gap-2.5">
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-blue-700" />
-              <span>
-                Input meteran model <strong>Excel</strong> dengan hitungan otomatis{' '}
-                <span className="font-mono-num">Pemakaian = Meter Akhir − Meter Awal</span> dan
-                tarif bertingkat{' '}
-                <span className="font-mono-num">1–30 m³ × Rp 1.500, ≥31 m³ × Rp 2.000</span>.
-              </span>
-            </li>
-            <li className="flex items-start gap-2.5">
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-blue-700" />
-              <span>
-                Publikasikan tagihan agar warga desa bisa cek tagihan pakai{' '}
-                <strong>Nama Pelanggan</strong> atau <strong>No Meter</strong>.
-              </span>
-            </li>
-          </ul>
-
-          {authNotice && (
-            <div
-              role="alert"
-              className={`mt-5 rounded-xl border p-4 text-sm ${
-                authNotice.needsAuthorizedDomain
-                  ? 'border-red-200 bg-red-50 text-red-950'
-                  : 'border-amber-200 bg-amber-50 text-amber-950'
-              }`}
-            >
-              <div className="flex items-start gap-2.5">
-                {authNotice.needsAuthorizedDomain ? (
-                  <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-red-700" />
-                ) : (
-                  <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
-                )}
-                <div className="flex-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="font-bold">{authNotice.title}</p>
-                    <span className="rounded bg-white/80 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
-                      {authNotice.code}
-                    </span>
-                  </div>
-                  <p className="mt-1 leading-relaxed">{authNotice.message}</p>
-
-                  {authNotice.needsAuthorizedDomain && (
-                    <div className="mt-3 rounded-lg border border-red-200 bg-white p-3.5 text-xs text-slate-800">
-                      <p className="font-bold text-slate-900">
-                        Cara Mengaktifkan Login Google di Vercel / Domain Ini:
-                      </p>
-                      <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
-                        <span className="text-slate-500">Domain saat ini:</span>
-                        <code className="font-mono font-bold text-blue-800">
-                          {authNotice.currentHostname}
-                        </code>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyText(authNotice.currentHostname, 'domain')}
-                          className="ml-auto inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                        >
-                          {copiedTextKey === 'domain' ? (
-                            <>
-                              <Check className="h-3 w-3 text-emerald-600" />
-                              <span>Tersalin!</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-3 w-3" />
-                              <span>Salin Domain</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                      <ol className="mt-2.5 list-decimal space-y-1 pl-4 text-slate-700">
-                        <li>
-                          Buka{' '}
-                          <a
-                            href={authNotice.firebaseConsoleAuthUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 font-bold text-blue-700 underline"
-                          >
-                            <span>Firebase Authentication → Settings</span>
-                            <ExternalLink className="h-3 w-3" />
-                          </a>{' '}
-                          (Project: <code className="font-mono">{authNotice.firebaseProjectId}</code>).
-                        </li>
-                        <li>
-                          Pilih bagian <strong>Authorized domains</strong> lalu klik{' '}
-                          <strong>Add domain</strong>.
-                        </li>
-                        <li>
-                          Tempel <code className="font-mono font-semibold">{authNotice.currentHostname}</code>, klik <strong>Add</strong>, lalu klik ulang tombol Sign in with Google di bawah.
-                        </li>
-                      </ol>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {rows.length > 0 && (
-            <div className="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs text-blue-900">
-              Data tabel Anda di layar ({rows.length} baris) tetap tersimpan sementara. Silakan
-              masuk ulang untuk melanjutkan sinkronisasi ke Google Sheets.
-            </div>
-          )}
-
-          <div className="mt-6 flex flex-wrap items-center gap-3">
-            <GoogleSignInButton
-              onClick={onSignIn}
-              isLoading={isLoggingIn}
-              label="Sign in with Google"
-            />
-            {onSignInRedirect && (authNotice?.canTryRedirect || isExternalHostingDomain()) && (
-              <button
-                type="button"
-                onClick={onSignInRedirect}
-                disabled={isLoggingIn}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-              >
-                <Globe className="h-4 w-4 text-blue-700" />
-                <span>Login Mode Redirect (Layar Penuh)</span>
-              </button>
-            )}
-          </div>
-
-          {!authNotice?.needsAuthorizedDomain && isExternalHostingDomain() && (
-            <p className="mt-3 text-xs text-slate-500">
-              Hosting eksternal (<code className="font-mono">{getCurrentHostname()}</code>): pastikan domain ini sudah ditambahkan di{' '}
-              <a
-                href={FIREBASE_CONSOLE_AUTH_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-semibold text-blue-700 hover:underline"
-              >
-                Authorized domains Firebase ({FIREBASE_PROJECT_ID})
-              </a>
-              . Jika pop-up diblokir di HP/browser, gunakan <strong>Login Mode Redirect</strong>.
-            </p>
-          )}
-
-          {/* Explicit Trial / Sandbox Option */}
-          <div className="mt-6 rounded-xl border border-blue-200 bg-blue-50/70 p-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="text-sm text-slate-700">
-                <p className="font-semibold text-slate-900">
-                  Ingin Ujicoba Terlebih Dahulu?
-                </p>
-                <p className="mt-0.5 text-xs text-slate-600">
-                  Muat data contoh sementara <strong>10 pelanggan selama 3 bulan</strong> (Lunas, belum dicatat, telat 1, 2, dan 3 bulan) tanpa harus login Google.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={onActivateSandbox}
-                className="inline-flex items-center justify-center gap-2 rounded-lg border border-blue-700 bg-white px-4 py-2.5 text-xs font-bold text-blue-800 hover:bg-blue-50 whitespace-nowrap shrink-0"
-              >
-                <FlaskConical className="h-4 w-4" />
-                <span>Muat Data Ujicoba (10 Pelanggan · 3 Bulan)</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // 3. Authenticated, No Spreadsheet Loaded Yet
-  if (!metadata && !sandboxData) {
+  // 1. No Workbook Loaded Yet -> Simple Start Screen
+  if (!workbook) {
     return (
       <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
+        {csvFileInput}
+
         {/* Account Strip */}
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-5 py-3.5">
           <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
-            <span className="font-semibold text-slate-900">
-              {user?.displayName || 'Admin TTM'}
-            </span>
-            <span aria-hidden="true" className="text-slate-300">·</span>
-            <span className="text-slate-500">{user?.email}</span>
+            <span className="font-semibold text-slate-900">Admin</span>
+            {adminEmail && (
+              <>
+                <span aria-hidden="true" className="text-slate-300">·</span>
+                <span className="text-slate-500">{adminEmail}</span>
+              </>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={onSignOut}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span>Keluar</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowAdminAccessModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              <span>Akses Admin</span>
+            </button>
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Keluar</span>
+            </button>
+          </div>
         </div>
 
         {statusBanner && (
@@ -1358,243 +759,158 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
           </div>
         )}
 
-        {isLoadingSheet && (
-          <div className="mt-6 rounded-2xl border border-blue-200 bg-white p-8 text-center">
-            <div className="mx-auto h-8 w-8 animate-spin rounded-full border-3 border-blue-200 border-t-blue-700" />
-            <p className="mt-3 text-sm font-medium text-slate-600">
-              Membaca data Google Sheet...
-            </p>
-          </div>
-        )}
+        <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2 items-stretch">
+          {/* Option 1: Buat Daftar 400 Pelanggan */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              onCreateWorkbook(newTitle, defaultPrice, defaultPeriode);
+            }}
+            className="flex flex-col justify-between rounded-2xl border border-blue-200 bg-white p-6 shadow-sm"
+          >
+            <div>
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-700 text-white">
+                  <Plus className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">
+                    Buat Buku Meteran Baru (400 Pelanggan)
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Siap pakai dari TTM-001 s.d. TTM-400 dengan hitungan otomatis
+                  </p>
+                </div>
+              </div>
 
-        {!isLoadingSheet && (
-          <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2 items-stretch">
-            {/* Option 1: Create New 400-Customer Sheet */}
-            <form
-              onSubmit={handleCreateNewSheetRequest}
-              className="flex flex-col justify-between rounded-2xl border border-blue-200 bg-white p-6 shadow-sm"
-            >
-              <div>
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-700 text-white">
-                    <Plus className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <h2 className="text-lg font-bold text-slate-900">
-                      Buat Google Sheet Baru (400 Pelanggan)
-                    </h2>
-                    <p className="text-xs text-slate-500">
-                      Otomatis membuat tabel TTM-001 s.d. TTM-400 + rumus Excel
-                    </p>
-                  </div>
+              <div className="mt-5 space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Nama Buku Tagihan
+                  </label>
+                  <input
+                    type="text"
+                    value={newTitle}
+                    onChange={(e) => setNewTitle(e.target.value)}
+                    required
+                    className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
                 </div>
 
-                <div className="mt-5 space-y-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700">
-                      Nama File Google Sheet
+                      Tarif 1–30 m³ (Rp)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={defaultPrice}
+                      onChange={(e) => setDefaultPrice(Number(e.target.value) || 0)}
+                      required
+                      className="font-mono-num mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Tarif ≥31 m³ (Rp)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={tier2Price}
+                      onChange={(e) => setTier2Price(Number(e.target.value) || 0)}
+                      required
+                      className="font-mono-num mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Periode / Bulan
                     </label>
                     <input
                       type="text"
-                      value={newSheetTitle}
-                      onChange={(e) => setNewSheetTitle(e.target.value)}
+                      value={defaultPeriode}
+                      onChange={(e) => setDefaultPeriode(e.target.value)}
                       required
                       className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                     />
                   </div>
-
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">
-                        Tarif 1–30 m³ (Rp)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={defaultPrice}
-                        onChange={(e) => setDefaultPrice(Number(e.target.value) || 0)}
-                        required
-                        className="font-mono-num mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">
-                        Tarif ≥31 m³ (Rp)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={tier2Price}
-                        onChange={(e) => setTier2Price(Number(e.target.value) || 0)}
-                        required
-                        className="font-mono-num mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700">
-                        Periode / Bulan
-                      </label>
-                      <input
-                        type="text"
-                        value={defaultPeriode}
-                        onChange={(e) => setDefaultPeriode(e.target.value)}
-                        required
-                        className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                      />
-                    </div>
-                  </div>
                 </div>
               </div>
+            </div>
 
-              <button
-                type="submit"
-                className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-3 text-sm font-bold text-white hover:bg-blue-800 whitespace-nowrap"
-              >
-                <FileSpreadsheet className="h-4 w-4" />
-                <span>Buat Google Sheet 400 Pelanggan</span>
-              </button>
-            </form>
-
-            {/* Option 2: Connect Existing Google Sheet */}
-            <form
-              onSubmit={handleConnectExistingSubmit}
-              className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+            <button
+              type="submit"
+              className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-3 text-sm font-bold text-white hover:bg-blue-800 whitespace-nowrap"
             >
-              <div>
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100 text-blue-700 border border-slate-200">
-                    <FolderOpen className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <h2 className="text-lg font-bold text-slate-900">
-                      Hubungkan Google Sheet yang Sudah Ada
-                    </h2>
-                    <p className="text-xs text-slate-500">
-                      Tempel link URL atau ID Google Spreadsheet Anda
-                    </p>
-                  </div>
-                </div>
+              <FileSpreadsheet className="h-4 w-4" />
+              <span>Mulai Buku 400 Pelanggan</span>
+            </button>
+          </form>
 
-                <div className="mt-5 space-y-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      URL atau ID Google Spreadsheet
-                    </label>
-                    <input
-                      type="text"
-                      value={connectInput}
-                      onChange={(e) => setConnectInput(e.target.value)}
-                      placeholder="https://docs.google.com/spreadsheets/d/..."
-                      className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
-                    />
-                  </div>
-
-                  {lastSheetId && (
-                    <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-3.5">
-                      <p className="text-xs font-medium text-slate-700">
-                        Terakhir digunakan:
-                      </p>
-                      <div className="mt-1.5 flex items-center justify-between gap-3">
-                        <span className="font-mono-num truncate text-xs text-slate-600">
-                          {lastSheetId}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => loadSheetById(lastSheetId)}
-                          className="rounded-md bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
-                        >
-                          Buka Lagi
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-blue-700 bg-white px-5 py-3 text-sm font-bold text-blue-700 hover:bg-blue-50 whitespace-nowrap"
-              >
-                <FolderOpen className="h-4 w-4" />
-                <span>Hubungkan Google Sheet</span>
-              </button>
-            </form>
-          </div>
-        )}
-
-        {!isLoadingSheet && (
-          <div className="mt-6 rounded-2xl border border-blue-200 bg-blue-50/60 p-5">
-            <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-              <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-700 text-white">
-                  <FlaskConical className="h-5 w-5" />
+          {/* Option 2: Data Contoh atau Impor Excel */}
+          <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div>
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100 text-blue-700 border border-slate-200">
+                  <Upload className="h-5 w-5" />
                 </div>
                 <div>
-                  <h2 className="text-base font-bold text-slate-900">
-                    Ujicoba dengan Data Contoh (10 Pelanggan · 3 Bulan)
+                  <h2 className="text-lg font-bold text-slate-900">
+                    Data Contoh atau Impor Excel
                   </h2>
-                  <p className="mt-0.5 text-xs text-slate-600">
-                    Berisi 10 pelanggan simulasi selama 3 bulan lengkap dengan variasi status: Lunas, belum dicatat, telat 1 bulan, 2 bulan, dan 3 bulan.
+                  <p className="text-xs text-slate-500">
+                    Coba pakai data contoh 3 bulan atau masukkan file Excel (.xlsx / .xls / .csv)
                   </p>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={onActivateSandbox}
-                  className="inline-flex items-center gap-2 rounded-lg border border-blue-700 bg-white px-4 py-2.5 text-xs font-bold text-blue-800 hover:bg-blue-50 whitespace-nowrap shrink-0"
-                >
-                  <span>Muat Sementara di Browser</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleSaveSampleToGoogleSheetRequest(
-                      generateSample3MonthDataset(defaultPrice)
-                    )
-                  }
-                  className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
-                >
-                  <FileSpreadsheet className="h-4 w-4" />
-                  <span>Buat Google Sheet Contoh (3 Bulan)</span>
-                </button>
-              </div>
+
+              <p className="mt-4 text-sm leading-relaxed text-slate-600">
+                Data contoh sudah berisi 10 pelanggan selama 3 bulan lengkap dengan status Lunas, belum dicatat, dan denda keterlambatan. Semua data tersimpan otomatis.
+              </p>
+            </div>
+
+            <div className="mt-6 flex flex-col gap-3">
+              <button
+                type="button"
+                onClick={onActivateSample}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-sm font-bold text-white hover:bg-slate-800 whitespace-nowrap"
+              >
+                <FileSpreadsheet className="h-4 w-4" />
+                <span>Muat Data Contoh (10 Pelanggan · 3 Bulan)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => csvFileInputRef.current?.click()}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-blue-700 bg-white px-5 py-3 text-sm font-bold text-blue-700 hover:bg-blue-50 whitespace-nowrap"
+              >
+                <Upload className="h-4 w-4" />
+                <span>Impor Excel</span>
+              </button>
             </div>
           </div>
-        )}
+        </div>
 
-        <ConfirmModal
-          isOpen={Boolean(confirmState)}
-          title={confirmState?.title || ''}
-          description={confirmState?.description || ''}
-          details={confirmState?.details}
-          confirmLabel={confirmState?.confirmLabel}
-          variant={confirmState?.variant}
-          isLoading={isMutating}
-          onConfirm={executeConfirm}
-          onCancel={() => setConfirmState(null)}
+        <AdminAccessModal
+          isOpen={showAdminAccessModal}
+          currentAdminEmail={adminEmail}
+          onClose={() => setShowAdminAccessModal(false)}
+          onAccountsUpdated={onAuthConfigUpdated}
         />
       </div>
     );
   }
 
-  const activeWorkspaceTitle = metadata
-    ? metadata.title
-    : sandboxData?.title || 'Data Ujicoba TTM';
-
-  // 4A. Field Officer Mobile View (1 customer at a time, keep Office Admin Excel untouched)
+  // 2A. Field Officer Mobile View
   if (viewMode === 'field') {
     return (
       <FieldModePage
         rows={computedRows}
-        workspaceTitle={activeWorkspaceTitle}
-        activePeriode={
-          isSandboxMode && sandboxData
-            ? sandboxData.activePeriode
-            : activeSheetName || defaultPeriode
-        }
-        isSandboxMode={isSandboxMode}
-        sandboxData={sandboxData}
+        workspaceTitle={workbook.title}
+        activePeriode={activePeriode}
+        isSandboxMode={true}
+        sandboxData={workbook}
         tariff={activeTariff}
         fineConfig={activeFineConfig}
         adminFeeConfig={activeAdminFeeConfig}
@@ -1604,7 +920,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
           updateCell(sheetRowNumber, 'noWa', phone)
         }
         onSelectSandboxPeriode={(periode) =>
-          onUpdateSandboxData((prev) =>
+          onUpdateWorkbook((prev) =>
             prev ? { ...prev, activePeriode: periode } : prev
           )
         }
@@ -1613,66 +929,47 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     );
   }
 
-  // 4B. Main Excel-Like Admin Workspace (Mode Kantor)
-  const sheetUrl = metadata
-    ? `https://docs.google.com/spreadsheets/d/${metadata.spreadsheetId}/edit`
-    : '';
-
+  // 2B. Main Excel-Like Admin Workspace
   return (
     <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
-      {/* Top Sheet Context & Actions Bar */}
+      {csvFileInput}
+
+      {/* Top Bar */}
       <div className="rounded-xl border border-slate-200 bg-white p-4">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-              {isSandboxMode ? (
+              <span className="font-semibold text-blue-700">Mode Admin</span>
+              {adminEmail && (
                 <>
-                  <span className="inline-flex items-center gap-1 font-semibold text-blue-700">
-                    <FlaskConical className="h-3.5 w-3.5" />
-                    <span>Mode Ujicoba Sementara (Data Contoh 3 Bulan)</span>
-                  </span>
                   <span aria-hidden="true">·</span>
-                  <span>Tersimpan di browser & langsung aktif di Cek Tagihan</span>
-                </>
-              ) : (
-                <>
-                  <span className="font-semibold text-blue-700">Google Sheets Terhubung</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{user?.email}</span>
-                  <span aria-hidden="true">·</span>
-                  <a
-                    href={sheetUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-medium text-blue-700 hover:underline"
-                  >
-                    <span>Buka di Google Sheets</span>
-                    <ExternalLink className="h-3 w-3" />
-                  </a>
+                  <span>{adminEmail}</span>
                 </>
               )}
+              <span aria-hidden="true">·</span>
+              <span>Perubahan tersimpan otomatis</span>
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-3">
               <h1 className="text-lg font-bold text-slate-900 sm:text-xl">
-                {activeWorkspaceTitle}
+                {workbook.title}
               </h1>
-              {isSandboxMode && sandboxData ? (
+              {workbook.periodes.length > 0 && (
                 <div
                   role="group"
-                  aria-label="Pilih Bulan Ujicoba"
+                  aria-label="Pilih Bulan"
                   className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-blue-200 bg-blue-50/70 p-1"
                 >
-                  {sandboxData.periodes.map((periodeName, idx) => (
+                  {workbook.periodes.map((periodeName, idx) => (
                     <button
                       key={periodeName}
                       type="button"
                       onClick={() =>
-                        onUpdateSandboxData((prev) =>
+                        onUpdateWorkbook((prev) =>
                           prev ? { ...prev, activePeriode: periodeName } : prev
                         )
                       }
                       className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
-                        sandboxData.activePeriode === periodeName
+                        workbook.activePeriode === periodeName
                           ? 'bg-blue-700 text-white shadow-xs'
                           : 'text-blue-800 hover:bg-blue-100'
                       }`}
@@ -1681,249 +978,91 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                     </button>
                   ))}
                 </div>
-              ) : (
-                metadata &&
-                metadata.sheets.length > 1 && (
-                  <select
-                    aria-label="Pilih Tab Sheet"
-                    value={activeSheetName}
-                    onChange={(e) => loadSheetById(metadata.spreadsheetId, e.target.value)}
-                    className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 focus:border-blue-600 focus:outline-none"
-                  >
-                    {metadata.sheets.map((s) => (
-                      <option key={s.sheetId} value={s.title}>
-                        Tab: {s.title}
-                      </option>
-                    ))}
-                  </select>
-                )
               )}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {isSandboxMode && sandboxData ? (
-              <>
-                {accessToken && !needsAuth ? (
-                  <button
-                    type="button"
-                    onClick={() => handleSaveSampleToGoogleSheetRequest(sandboxData)}
-                    className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-bold text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
-                  >
-                    <Save className="h-4 w-4" />
-                    <span>Simpan ke Google Sheet Baru</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={onSignIn}
-                    disabled={isLoggingIn}
-                    className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-bold text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
-                  >
-                    <FileSpreadsheet className="h-4 w-4" />
-                    <span>{isLoggingIn ? 'Menghubungkan...' : 'Masuk Google untuk Simpan'}</span>
-                  </button>
-                )}
+          <div className="flex w-full flex-col gap-2 lg:w-auto lg:min-w-[360px]">
+            {/* Baris 1: Aksi Utama */}
+            <button
+              type="button"
+              onClick={handlePublishPublic}
+              disabled={rows.length === 0 || isPublishing}
+              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+            >
+              <Globe className="h-4 w-4 shrink-0" />
+              <span>{isPublishing ? 'Membagikan...' : 'Bagikan ke Pelanggan'}</span>
+            </button>
 
-                <button
-                  type="button"
-                  onClick={onGoToCustomer}
-                  className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap shrink-0"
-                >
-                  <Globe className="h-4 w-4" />
-                  <span>Cek Tagihan Pelanggan</span>
-                </button>
+            {/* Baris 2: Laporan & Excel */}
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  setWaModalState({
+                    isOpen: true,
+                    mode: 'report',
+                    customerRow: null,
+                  })
+                }
+                disabled={rows.length === 0}
+                className="inline-flex h-9 items-center justify-center gap-1 sm:gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2 sm:px-3 text-[11px] sm:text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60 whitespace-nowrap"
+              >
+                <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                <span>Laporan WA</span>
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    setWaModalState({
-                      isOpen: true,
-                      mode: 'report',
-                      customerRow: null,
-                    })
-                  }
-                  disabled={rows.length === 0}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap shrink-0"
-                >
-                  <MessageCircle className="h-4 w-4" />
-                  <span>Laporan WA</span>
-                </button>
+              <button
+                type="button"
+                onClick={() =>
+                  exportRowsToExcel(computedRows, workbook.title, activePeriode)
+                }
+                disabled={rows.length === 0}
+                className="inline-flex h-9 items-center justify-center gap-1 sm:gap-1.5 rounded-lg border border-slate-300 bg-white px-2 sm:px-3 text-[11px] sm:text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5 shrink-0" />
+                <span>Unduh Excel</span>
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    const firstTarget =
-                      computedRows.find((r) => r.status === 'Belum Lunas' && r.isRecorded) ||
-                      computedRows.find((r) => r.isRecorded) ||
-                      computedRows[0] ||
-                      null;
-                    if (firstTarget) setPaymentRow(firstTarget);
-                  }}
-                  disabled={rows.length === 0}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-bold text-white hover:bg-emerald-700 whitespace-nowrap shrink-0"
-                >
-                  <Banknote className="h-4 w-4" />
-                  <span>Pembayaran</span>
-                </button>
+              <button
+                type="button"
+                onClick={() => csvFileInputRef.current?.click()}
+                className="inline-flex h-9 items-center justify-center gap-1 sm:gap-1.5 rounded-lg border border-slate-300 bg-white px-2 sm:px-3 text-[11px] sm:text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Upload className="h-3.5 w-3.5 shrink-0" />
+                <span>Impor Excel</span>
+              </button>
+            </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    const firstTarget =
-                      computedRows.find((r) => r.isRecorded) || computedRows[0] || null;
-                    if (firstTarget) setReceiptRow(firstTarget);
-                  }}
-                  disabled={rows.length === 0}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                >
-                  <Printer className="h-4 w-4 text-blue-700" />
-                  <span>Cetak Struk</span>
-                </button>
+            {/* Baris 3: Navigasi & Akun */}
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={onGoToCustomer}
+                className="inline-flex h-9 items-center justify-center gap-1 sm:gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2 sm:px-3 text-[11px] sm:text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
+              >
+                <Search className="h-3.5 w-3.5 shrink-0" />
+                <span>Cek Tagihan</span>
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    onActivateSandbox();
-                    setStatusBanner({
-                      type: 'info',
-                      text: 'Data contoh 10 pelanggan selama 3 bulan dikembalikan ke kondisi awal.',
-                    });
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  <span>Reset Contoh</span>
-                </button>
+              <button
+                type="button"
+                onClick={() => setShowAdminAccessModal(true)}
+                className="inline-flex h-9 items-center justify-center gap-1 sm:gap-1.5 rounded-lg border border-slate-300 bg-white px-2 sm:px-3 text-[11px] sm:text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+              >
+                <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                <span>Akses Admin</span>
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    onExitSandbox();
-                    setRows([]);
-                    setStatusBanner(null);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  <span>Keluar Ujicoba</span>
-                </button>
-              </>
-            ) : (
-              metadata && (
-                <>
-                  <button
-                    type="button"
-                    onClick={handleSaveToSheetRequest}
-                    disabled={isLoadingSheet || (dirtyRowNumbers.size === 0 && rows.length === 0)}
-                    className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold text-white transition-colors whitespace-nowrap shrink-0 ${
-                      dirtyRowNumbers.size > 0
-                        ? 'bg-blue-700 hover:bg-blue-800 shadow-sm'
-                        : 'bg-blue-600 hover:bg-blue-700'
-                    }`}
-                  >
-                    <Save className="h-4 w-4" />
-                    <span>
-                      {dirtyRowNumbers.size > 0
-                        ? `Simpan ke Sheet (${dirtyRowNumbers.size})`
-                        : 'Simpan ke Sheet'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handlePublishPublicRequest}
-                    disabled={rows.length === 0}
-                    className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap shrink-0"
-                  >
-                    <Globe className="h-4 w-4" />
-                    <span>Publikasikan ke Pelanggan</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setWaModalState({
-                        isOpen: true,
-                        mode: 'report',
-                        customerRow: null,
-                      })
-                    }
-                    disabled={rows.length === 0}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap shrink-0"
-                  >
-                    <MessageCircle className="h-4 w-4" />
-                    <span>Laporan WA</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const firstTarget =
-                        computedRows.find((r) => r.status === 'Belum Lunas' && r.isRecorded) ||
-                        computedRows.find((r) => r.isRecorded) ||
-                        computedRows[0] ||
-                        null;
-                      if (firstTarget) setPaymentRow(firstTarget);
-                    }}
-                    disabled={rows.length === 0}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-bold text-white hover:bg-emerald-700 whitespace-nowrap shrink-0"
-                  >
-                    <Banknote className="h-4 w-4" />
-                    <span>Pembayaran</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const firstTarget =
-                        computedRows.find((r) => r.isRecorded) || computedRows[0] || null;
-                      if (firstTarget) setReceiptRow(firstTarget);
-                    }}
-                    disabled={rows.length === 0}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                  >
-                    <Printer className="h-4 w-4 text-blue-700" />
-                    <span>Cetak Struk</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => loadSheetById(metadata.spreadsheetId, activeSheetName)}
-                    disabled={isLoadingSheet}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${isLoadingSheet ? 'animate-spin' : ''}`} />
-                    <span>Muat Ulang</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMetadata(null);
-                      setRows([]);
-                      setNeedsFineHeaders(false);
-                      setNeedsWaHeader(false);
-                      setDirtyRowNumbers(new Set());
-                      setStatusBanner(null);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                  >
-                    <ArrowDownUp className="h-3.5 w-3.5" />
-                    <span>Ganti Sheet</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={onSignOut}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                  >
-                    <LogOut className="h-3.5 w-3.5" />
-                    <span>Keluar</span>
-                  </button>
-                </>
-              )
-            )}
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="inline-flex h-9 items-center justify-center gap-1 sm:gap-1.5 rounded-lg border border-slate-300 bg-white px-2 sm:px-3 text-[11px] sm:text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+              >
+                <LogOut className="h-3.5 w-3.5 shrink-0" />
+                <span>Keluar</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -1958,39 +1097,28 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
         </div>
       )}
 
-      {publishedShareUrl && metadata && (
-        <div className="mt-3 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-slate-700">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-2">
-              <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-blue-700" />
-              <div>
-                <p className="font-bold text-slate-900">
-                  Link Cek Tagihan Warga (Stabil untuk Vercel & Share ke Grup WA):
-                </p>
-                <p className="mt-0.5 text-slate-600">
-                  Agar link ini tetap aktif di Vercel tanpa harus klik Publikasikan ulang, ubah akses Google Sheet menjadi{' '}
-                  <strong>&ldquo;Siapa saja yang memiliki link dapat melihat&rdquo;</strong>.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => handleCopyText(publishedShareUrl, 'sheetUrl')}
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-blue-700 bg-white px-3.5 py-2 text-xs font-bold text-blue-800 hover:bg-blue-50 whitespace-nowrap shrink-0"
-            >
-              {copiedTextKey === 'sheetUrl' ? (
-                <>
-                  <Check className="h-3.5 w-3.5 text-emerald-600" />
-                  <span>Link Tersalin!</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3.5 w-3.5" />
-                  <span>Salin Link Cek Tagihan</span>
-                </>
-              )}
-            </button>
-          </div>
+      {publishedShareUrl && (
+        <div className="mt-3 flex flex-col gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-slate-700 sm:flex-row sm:items-center sm:justify-between">
+          <p className="font-semibold text-slate-900">
+            Data siap dicek warga! Bagikan link aplikasi ini ke grup WhatsApp agar pelanggan tinggal ketik nama.
+          </p>
+          <button
+            type="button"
+            onClick={() => handleCopyShareUrl(publishedShareUrl)}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-blue-700 bg-white px-3.5 py-2 text-xs font-bold text-blue-800 hover:bg-blue-50 whitespace-nowrap shrink-0"
+          >
+            {copiedShareUrl ? (
+              <>
+                <Check className="h-3.5 w-3.5 text-emerald-600" />
+                <span>Link Tersalin!</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-3.5 w-3.5" />
+                <span>Salin Link Aplikasi</span>
+              </>
+            )}
+          </button>
         </div>
       )}
 
@@ -2028,60 +1156,44 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
         </div>
       </div>
 
-      {/* Empty Sheet Helper */}
-      {isSheetEmpty && rows.length === 0 && !isLoadingSheet && (
-        <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50 p-6 text-center">
-          <h2 className="text-base font-bold text-slate-900">
-            Tab "{activeSheetName}" Masih Kosong
-          </h2>
-          <p className="mt-1 text-sm text-slate-600">
-            Anda dapat mengisi tab ini secara otomatis dengan header standar dan 400 baris pelanggan (TTM-001 s.d. TTM-400).
-          </p>
-          <button
-            type="button"
-            onClick={handleInitializeEmptySheetRequest}
-            className="mt-4 inline-flex items-center gap-2 rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-blue-800 whitespace-nowrap"
-          >
-            <FileSpreadsheet className="h-4 w-4" />
-            <span>Isi Template 400 Pelanggan TTM</span>
-          </button>
-        </div>
-      )}
-
-      {/* Spreadsheet Controls: Search, Filter, Bulk Tariff, Tutup Bulan */}
+      {/* Controls: Search, Filter, Actions */}
       <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
-        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           {/* Search + Filters */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <div className="relative w-full sm:w-72">
+            <div className="relative w-full sm:w-64">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari No Meter, Nama, RT/RW..."
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder="Cari Nama, No ID, No WA..."
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
+            <div className="flex w-full flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1 sm:w-auto">
               {(
                 [
                   { id: 'all', label: `Semua (${summary.total})` },
-                  { id: 'unrecorded', label: 'Belum Diisi' },
-                  { id: 'recorded', label: 'Sudah Diisi' },
                   { id: 'unpaid', label: 'Belum Lunas' },
                   { id: 'paid', label: 'Lunas' },
                   ...(summary.errorCount > 0
-                    ? [{ id: 'error', label: `Error (${summary.errorCount})` }]
+                    ? [{ id: 'error', label: `Salah Input (${summary.errorCount})` }]
                     : []),
                 ] as Array<{ id: FilterMode; label: string }>
               ).map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setFilterMode(tab.id)}
-                  className={`rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  onClick={() => {
+                    setFilterMode(tab.id);
+                    setCurrentPage(1);
+                  }}
+                  className={`flex-1 sm:flex-initial rounded-md px-2.5 py-1.5 text-center text-xs font-semibold transition-colors whitespace-nowrap ${
                     filterMode === tab.id
                       ? 'bg-white text-blue-700 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -2093,141 +1205,381 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
             </div>
           </div>
 
-          {/* Bulk Tiered Price + Fine + Tutup Bulan + Add Row */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex flex-wrap items-center overflow-hidden rounded-lg border border-slate-300">
-              <span className="bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-600 border-r border-slate-300 whitespace-nowrap">
-                1–30 m³
-              </span>
-              <input
-                type="number"
-                min={0}
-                value={bulkPriceInput}
-                onChange={(e) => setBulkPriceInput(e.target.value)}
-                aria-label="Tarif 1 sampai 30 meter kubik"
-                className="font-mono-num w-18 px-2 py-1.5 text-xs font-semibold text-slate-900 focus:outline-none"
-              />
-              <span className="bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-600 border-x border-slate-300 whitespace-nowrap">
-                ≥31 m³
-              </span>
-              <input
-                type="number"
-                min={0}
-                value={bulkTier2Input}
-                onChange={(e) => setBulkTier2Input(e.target.value)}
-                aria-label="Tarif 31 meter kubik ke atas"
-                className="font-mono-num w-18 px-2 py-1.5 text-xs font-semibold text-slate-900 focus:outline-none"
-              />
-              <span className="bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-600 border-x border-slate-300 whitespace-nowrap">
-                Denda
-              </span>
-              <input
-                type="number"
-                min={0}
-                value={bulkFineInput}
-                onChange={(e) => setBulkFineInput(e.target.value)}
-                aria-label="Denda dasar keterlambatan"
-                className="font-mono-num w-18 px-2 py-1.5 text-xs font-semibold text-slate-900 focus:outline-none"
-              />
-              <span className="bg-slate-50 px-2 py-1.5 text-xs font-medium text-slate-600 border-x border-slate-300 whitespace-nowrap">
-                Admin
-              </span>
-              <input
-                type="number"
-                min={0}
-                value={bulkAdminFeeInput}
-                onChange={(e) => setBulkAdminFeeInput(e.target.value)}
-                aria-label="Biaya admin bulanan"
-                className="font-mono-num w-18 px-2 py-1.5 text-xs font-semibold text-slate-900 focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={handleApplyBulkPrice}
-                className="bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700 border-l border-slate-300 whitespace-nowrap shrink-0"
-              >
-                Terapkan
-              </button>
-            </div>
-
-            <div className="flex items-center overflow-hidden rounded-lg border border-slate-300">
+          {/* 2x2 Aligned Grid: Row 1 (Tutup Bulan + Atur Tarif) · Row 2 (Tambah Pelanggan + Kartu/Tabel) */}
+          <div className="grid w-full grid-cols-[minmax(0,1fr)_108px] gap-2 sm:w-auto sm:grid-cols-[minmax(228px,1fr)_120px]">
+            <div className="flex min-w-0 items-center overflow-hidden rounded-lg border border-slate-300 bg-white">
               <input
                 type="text"
                 value={nextMonthPeriode}
                 onChange={(e) => setNextMonthPeriode(e.target.value)}
                 aria-label="Periode bulan baru"
                 placeholder="Periode baru"
-                className="w-32 px-2.5 py-1.5 text-xs text-slate-900 focus:outline-none"
+                className="min-w-0 flex-1 bg-transparent px-2 sm:px-2.5 py-1.5 text-[11px] sm:text-xs font-medium text-slate-900 focus:outline-none"
               />
               <button
                 type="button"
                 onClick={handleCloseMonthRequest}
                 disabled={rows.length === 0}
-                className="inline-flex items-center gap-1.5 bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700 border-l border-slate-300 whitespace-nowrap shrink-0"
+                className="inline-flex h-9 items-center gap-1 sm:gap-1.5 bg-slate-100 px-2 sm:px-2.5 text-[11px] sm:text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700 border-l border-slate-300 whitespace-nowrap shrink-0"
               >
-                <CalendarClock className="h-3.5 w-3.5" />
+                <CalendarClock className="h-3.5 w-3.5 shrink-0" />
                 <span>Tutup Bulan</span>
               </button>
             </div>
 
             <button
               type="button"
-              onClick={handleAddRow}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap shrink-0"
+              onClick={() =>
+                setShowTariffPanel((prevOpen) => {
+                  const nextOpen = !prevOpen;
+                  if (!nextOpen) {
+                    setShowFineSchedulePanel(false);
+                  }
+                  return nextOpen;
+                })
+              }
+              className={`inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold whitespace-nowrap ${
+                showTariffPanel || activeFineConfig.effectiveStartDate
+                  ? 'border-blue-600 bg-blue-50 text-blue-800'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
             >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Tambah Baris</span>
+              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+              <span>Atur Tarif</span>
             </button>
+
+            <button
+              type="button"
+              onClick={handleAddRow}
+              className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5 shrink-0" />
+              <span>Tambah Pelanggan</span>
+            </button>
+
+            <div className="grid h-9 w-full grid-cols-2 items-center rounded-lg bg-slate-100 p-1">
+              <button
+                type="button"
+                onClick={() => setTableViewMode('simple')}
+                className={`h-7 rounded-md text-center text-xs font-semibold transition-colors whitespace-nowrap ${
+                  tableViewMode === 'simple'
+                    ? 'bg-white text-blue-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Kartu
+              </button>
+              <button
+                type="button"
+                onClick={() => setTableViewMode('full')}
+                className={`h-7 rounded-md text-center text-xs font-semibold transition-colors whitespace-nowrap ${
+                  tableViewMode === 'full'
+                    ? 'bg-white text-blue-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Tabel
+              </button>
+            </div>
           </div>
         </div>
+
+        {/* Collapsible Tariff & Fine Panel */}
+        {showTariffPanel && (
+          <div className="mt-3 border-t border-slate-200 pt-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center overflow-hidden rounded-lg border border-slate-300">
+                <span className="bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 border-r border-slate-300 whitespace-nowrap">
+                  1–30 m³
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  value={bulkPriceInput}
+                  onChange={(e) => setBulkPriceInput(e.target.value)}
+                  aria-label="Tarif 1 sampai 30 meter kubik"
+                  className="font-mono-num w-20 px-2 py-1.5 text-xs font-semibold text-slate-900 focus:outline-none"
+                />
+                <span className="bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 border-x border-slate-300 whitespace-nowrap">
+                  ≥31 m³
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  value={bulkTier2Input}
+                  onChange={(e) => setBulkTier2Input(e.target.value)}
+                  aria-label="Tarif 31 meter kubik ke atas"
+                  className="font-mono-num w-20 px-2 py-1.5 text-xs font-semibold text-slate-900 focus:outline-none"
+                />
+                <span className="bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 border-x border-slate-300 whitespace-nowrap">
+                  Denda
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  value={bulkFineInput}
+                  onChange={(e) => setBulkFineInput(e.target.value)}
+                  aria-label="Denda dasar keterlambatan"
+                  className="font-mono-num w-20 px-2 py-1.5 text-xs font-semibold text-slate-900 focus:outline-none"
+                />
+                <span className="bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 border-x border-slate-300 whitespace-nowrap">
+                  Admin
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  value={bulkAdminFeeInput}
+                  onChange={(e) => setBulkAdminFeeInput(e.target.value)}
+                  aria-label="Biaya admin bulanan"
+                  className="font-mono-num w-20 px-2 py-1.5 text-xs font-semibold text-slate-900 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleApplyBulkPrice}
+                  className="bg-blue-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-800 border-l border-blue-700 whitespace-nowrap shrink-0"
+                >
+                  Terapkan Tarif
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleToggleFineSchedulePanel}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 ${
+                  showFineSchedulePanel || activeFineConfig.effectiveStartDate
+                    ? 'border-blue-600 bg-blue-50 text-blue-800'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <CalendarDays className="h-3.5 w-3.5" />
+                <span>
+                  {activeFineConfig.effectiveStartDate
+                    ? `Jadwal Denda: ${formatIndonesianDate(activeFineConfig.effectiveStartDate)}`
+                    : 'Jadwal Denda'}
+                </span>
+              </button>
+            </div>
+
+            {/* Two-Step Fine Effective Date Form inside Atur Tarif */}
+            {showFineSchedulePanel && (() => {
+              const thisMonthInfo = getFineTargetMonthInfo('this_month');
+              const nextMonthInfo = getFineTargetMonthInfo('next_month');
+              const selectedMonthInfo = draftFineTiming
+                ? getFineTargetMonthInfo(draftFineTiming)
+                : null;
+              const previewIsoDate =
+                draftFineTiming && selectedMonthInfo
+                  ? resolveFineEffectiveDate(draftFineTiming, draftFineDay)
+                  : null;
+              const previewActiveNow = previewIsoDate
+                ? isFineEffectiveOnDate({
+                    baseFine: effectiveBaseFine,
+                    effectiveStartDate: previewIsoDate,
+                  })
+                : false;
+
+              return (
+                <form
+                  onSubmit={handleSaveFineSchedule}
+                  className="mt-3 rounded-xl border border-blue-200 bg-blue-50/50 p-4"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900">
+                        Pengaturan Kapan Mulai Berlaku Denda Tunggakan
+                      </h2>
+                      <p className="mt-0.5 text-xs text-slate-600">
+                        Pilih <strong>Bulan Ini</strong> jika pencatatan meteran dilakukan di awal bulan, atau <strong>Bulan Depan</strong> jika pencatatan dilakukan di akhir bulan.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowFineSchedulePanel(false)}
+                      aria-label="Tutup form jadwal denda"
+                      className="rounded-lg p-1.5 text-slate-400 hover:bg-white hover:text-slate-700"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  {/* Step 1: Pilih Bulan Ini atau Bulan Depan */}
+                  <div className="mt-3">
+                    <p className="text-xs font-semibold text-slate-700">
+                      1. Pilih kapan denda mulai diberlakukan:
+                    </p>
+                    <div className="mt-2 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() => handleSelectFineTiming('this_month')}
+                        className={`flex flex-col items-start rounded-xl border p-3.5 text-left transition-colors ${
+                          draftFineTiming === 'this_month'
+                            ? 'border-blue-700 bg-white ring-2 ring-blue-600/20'
+                            : 'border-slate-300 bg-white hover:border-blue-400'
+                        }`}
+                      >
+                        <span className="text-sm font-bold text-slate-900">
+                          Bulan Ini
+                        </span>
+                        <span className="mt-0.5 text-xs text-slate-500">
+                          {thisMonthInfo.label} · Pencatatan awal bulan
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleSelectFineTiming('next_month')}
+                        className={`flex flex-col items-start rounded-xl border p-3.5 text-left transition-colors ${
+                          draftFineTiming === 'next_month'
+                            ? 'border-blue-700 bg-white ring-2 ring-blue-600/20'
+                            : 'border-slate-300 bg-white hover:border-blue-400'
+                        }`}
+                      >
+                        <span className="text-sm font-bold text-slate-900">
+                          Bulan Depan
+                        </span>
+                        <span className="mt-0.5 text-xs text-slate-500">
+                          {nextMonthInfo.label} · Pencatatan akhir bulan
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Step 2: Muncul pilihan tanggal setelah Bulan Ini / Bulan Depan diklik */}
+                  {draftFineTiming && selectedMonthInfo && previewIsoDate && (
+                    <div className="mt-4 border-t border-blue-200 pt-4">
+                      <label
+                        htmlFor="fine-start-day-select"
+                        className="block text-xs font-semibold text-slate-700"
+                      >
+                        2. Pilih tanggal mulai berlaku ({selectedMonthInfo.label}):
+                      </label>
+
+                      <div className="mt-2 flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                        <select
+                          id="fine-start-day-select"
+                          value={Math.min(draftFineDay, selectedMonthInfo.maxDay)}
+                          onChange={(e) => setDraftFineDay(Number(e.target.value))}
+                          className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-900 focus:border-blue-600 focus:outline-none"
+                        >
+                          {Array.from(
+                            { length: selectedMonthInfo.maxDay },
+                            (_, idx) => idx + 1
+                          ).map((dayNum) => (
+                            <option key={dayNum} value={dayNum}>
+                              Tanggal {dayNum} {selectedMonthInfo.label}
+                            </option>
+                          ))}
+                        </select>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {[1, 5, 10, 15, 20, 25]
+                            .filter((d) => d <= selectedMonthInfo.maxDay)
+                            .map((presetDay) => (
+                              <button
+                                key={presetDay}
+                                type="button"
+                                onClick={() => setDraftFineDay(presetDay)}
+                                className={`h-10 rounded-lg border px-3 text-xs font-semibold transition-colors ${
+                                  draftFineDay === presetDay
+                                    ? 'border-blue-700 bg-blue-700 text-white'
+                                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                Tgl {presetDay}
+                              </button>
+                            ))}
+                        </div>
+                      </div>
+
+                      <div
+                        className={`mt-3 rounded-lg border px-3.5 py-2.5 text-xs ${
+                          previewActiveNow
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                            : 'border-amber-200 bg-amber-50 text-amber-900'
+                        }`}
+                      >
+                        <p className="font-bold">
+                          Denda mulai berlaku: {formatIndonesianDate(previewIsoDate)}
+                        </p>
+                        <p className="mt-0.5">
+                          {previewActiveNow
+                            ? 'Status saat ini: Denda sudah aktif dan langsung dihitung untuk pelanggan yang menunggak.'
+                            : `Status saat ini: Denda belum ditagihkan sampai tanggal ${formatIndonesianDate(previewIsoDate)}, lalu aktif otomatis.`}
+                        </p>
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          {activeFineConfig.effectiveStartDate && (
+                            <button
+                              type="button"
+                              onClick={handleClearFineSchedule}
+                              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              Berlaku Langsung (Hapus Jadwal)
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setShowFineSchedulePanel(false)}
+                            className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="submit"
+                            className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-bold text-white hover:bg-blue-800"
+                          >
+                            Simpan Jadwal Denda
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </form>
+              );
+            })()}
+          </div>
+        )}
       </div>
 
-      {/* Excel-Style Spreadsheet Table */}
-      <div className="mt-4 overflow-hidden rounded-xl border border-slate-300 bg-white shadow-xs">
+      {/* Customer Data List / Table */}
+      <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs text-slate-600">
           <span>
-            Ketik langsung di sel seperti Excel · Tekan{' '}
-            <kbd className="rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono-num text-[11px] font-semibold">
-              Enter
-            </kbd>{' '}
-            atau{' '}
-            <kbd className="rounded border border-slate-300 bg-white px-1.5 py-0.5 font-mono-num text-[11px] font-semibold">
-              ↓
-            </kbd>{' '}
-            untuk turun ke pelanggan berikutnya
+            {tableViewMode === 'simple'
+              ? '1 kartu per pelanggan · Klik Edit untuk ubah data & meteran'
+              : 'Mode Tabel Lengkap · Tekan Enter atau ↓ untuk pindah ke baris bawah'}
           </span>
           <div className="flex items-center gap-3">
             <label className="flex items-center gap-1.5">
               <span>Tampilkan:</span>
               <select
                 value={pageSize}
-                onChange={(e) => setPageSize(Number(e.target.value))}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setCurrentPage(1);
+                }}
                 className="rounded border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-800"
               >
-                <option value={50}>50 baris</option>
-                <option value={100}>100 baris</option>
-                <option value={400}>Semua 400 baris</option>
+                <option value={50}>50 pelanggan</option>
+                <option value={100}>100 pelanggan</option>
+                <option value={400}>Semua 400 pelanggan</option>
               </select>
             </label>
           </div>
         </div>
 
-        <div ref={gridContainerRef} className="max-h-[65vh] overflow-auto">
-          {isLoadingSheet ? (
-            <div className="divide-y divide-slate-200">
-              {Array.from({ length: 10 }).map((_, idx) => (
-                <div key={idx} className="flex h-10 items-center gap-4 px-4">
-                  <div className="h-4 w-8 animate-pulse rounded bg-slate-200" />
-                  <div className="h-4 w-24 animate-pulse rounded bg-slate-200" />
-                  <div className="h-4 w-44 animate-pulse rounded bg-slate-200" />
-                  <div className="h-4 w-32 animate-pulse rounded bg-slate-200" />
-                  <div className="ml-auto h-4 w-28 animate-pulse rounded bg-slate-200" />
-                </div>
-              ))}
-            </div>
-          ) : visibleRows.length === 0 ? (
+        <div
+          ref={gridContainerRef}
+          className={tableViewMode === 'full' ? 'max-h-[65vh] overflow-auto' : 'bg-slate-50/50'}
+        >
+          {visibleRows.length === 0 ? (
             <div className="py-16 text-center">
               <p className="text-sm font-semibold text-slate-800">
-                Tidak ada data pelanggan yang cocok dengan pencarian/filter.
+                Tidak ada data pelanggan yang cocok.
               </p>
               <button
                 type="button"
@@ -2237,78 +1589,204 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                 }}
                 className="mt-3 text-xs font-semibold text-blue-700 hover:underline"
               >
-                Reset Pencarian & Filter
+                Tampilkan Semua Pelanggan
               </button>
+            </div>
+          ) : tableViewMode === 'simple' ? (
+            <div className="space-y-3 p-3 sm:p-4">
+              {visibleRows.map((row) => (
+                <article
+                  key={row.sheetRowNumber}
+                  className={`rounded-xl border p-4 transition-colors ${
+                    row.hasError
+                      ? 'border-red-200 bg-red-50/50'
+                      : 'border-slate-200 bg-white hover:border-blue-300'
+                  }`}
+                >
+                  {/* Row 1: ID + Nama + WA on left, Total Bayar + WA Icon above Status on right */}
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono-num text-xs font-bold text-blue-700">
+                          {row.noMeter}
+                        </span>
+                        <span aria-hidden="true" className="text-slate-300">
+                          ·
+                        </span>
+                        <h3 className="text-base font-bold text-slate-900 truncate">
+                          {row.nama || 'Pelanggan Belum Bernama'}
+                        </h3>
+                      </div>
+                      <p className="mt-1 font-mono-num text-xs text-slate-500">
+                        WA: {row.noWa || 'Belum diisi'}
+                      </p>
+                      {row.telatBulan > 0 && (
+                        <p
+                          className={`mt-0.5 text-xs font-medium ${
+                            row.denda > 0 ? 'text-red-700' : 'text-amber-700'
+                          }`}
+                        >
+                          {row.denda > 0
+                            ? `Telat ${row.telatBulan} bln · Denda ${formatRupiah(row.denda)}`
+                            : activeFineConfig.effectiveStartDate
+                            ? `Telat ${row.telatBulan} bln · Denda mulai ${formatIndonesianDate(
+                                activeFineConfig.effectiveStartDate
+                              )}`
+                            : `Telat ${row.telatBulan} bln`}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4 sm:justify-end">
+                      <div className="text-left sm:text-right">
+                        <p className="text-[11px] font-medium text-slate-500">
+                          Total Bayar
+                        </p>
+                        <p className="font-mono-num text-lg font-extrabold text-slate-900">
+                          {row.hasError ? (
+                            <span className="inline-flex items-center gap-1 font-sans text-xs font-bold text-red-700">
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                              <span>Cek Meter</span>
+                            </span>
+                          ) : row.isRecorded || row.denda > 0 ? (
+                            formatRupiah(row.tagihan)
+                          ) : (
+                            <span className="font-sans text-xs font-medium text-slate-400">
+                              Belum dicatat
+                            </span>
+                          )}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-col items-end gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setWaModalState({
+                              isOpen: true,
+                              mode: 'customer',
+                              customerRow: row,
+                            })
+                          }
+                          title={`Kirim WA ${row.nama || row.noMeter}`}
+                          aria-label={`Kirim WA ${row.nama || row.noMeter}`}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                        >
+                          <MessageCircle className="h-4 w-4" />
+                        </button>
+
+                        {row.status === 'Lunas' ? (
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 whitespace-nowrap">
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                            <span>Lunas</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-800 whitespace-nowrap">
+                            <Clock className="h-3.5 w-3.5 shrink-0" />
+                            <span>Belum Lunas</span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Row 2: Action Buttons (Edit, Bayar, Struk, Trash icon) */}
+                  <div className="mt-3 flex items-center gap-1.5 border-t border-slate-100 pt-3 overflow-x-auto">
+                    <button
+                      type="button"
+                      onClick={() => setEditingDraft({ ...row })}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 sm:px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                    >
+                      <Pencil className="h-3.5 w-3.5 text-blue-700" />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPaymentRow(row)}
+                      className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 sm:px-3 text-xs font-semibold whitespace-nowrap shrink-0 ${
+                        row.status === 'Lunas'
+                          ? 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                      }`}
+                    >
+                      <Banknote className="h-3.5 w-3.5" />
+                      <span>Bayar</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReceiptRow(row)}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 sm:px-3 text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap shrink-0"
+                    >
+                      <Printer className="h-3.5 w-3.5" />
+                      <span>Struk</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteRowRequest(row)}
+                      title={`Hapus ${row.noMeter}`}
+                      aria-label={`Hapus ${row.noMeter}`}
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-700 shrink-0"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </article>
+              ))}
             </div>
           ) : (
             <table className="w-full border-collapse text-left text-xs">
               <thead className="sticky top-0 z-20 bg-blue-700 text-white">
                 <tr>
                   <th className="sticky left-0 z-30 w-12 border border-blue-600 bg-blue-800 px-2 py-2.5 text-center font-mono-num font-semibold">
-                    Baris
+                    #
                   </th>
                   <th className="w-14 border border-blue-600 px-2 py-2.5 text-center font-semibold whitespace-nowrap">
-                    A · No
+                    No
                   </th>
                   <th className="w-28 border border-blue-600 px-2.5 py-2.5 font-semibold whitespace-nowrap">
-                    B · No Meter
+                    No Meter
                   </th>
                   <th className="min-w-[180px] border border-blue-600 px-2.5 py-2.5 font-semibold whitespace-nowrap">
-                    C · Nama Pelanggan
+                    Nama Pelanggan
                   </th>
                   <th className="min-w-[140px] border border-blue-600 px-2.5 py-2.5 font-semibold whitespace-nowrap">
-                    D · Alamat / RT-RW
+                    Alamat / RT-RW
                   </th>
                   <th className="w-28 border border-blue-600 px-2.5 py-2.5 text-right font-semibold whitespace-nowrap">
-                    E · Meter Awal
+                    Meter Awal
                   </th>
                   <th className="w-28 border border-blue-600 px-2.5 py-2.5 text-right font-semibold whitespace-nowrap">
-                    F · Meter Akhir
+                    Meter Akhir
                   </th>
                   <th className="w-28 border border-blue-600 bg-blue-800/80 px-2.5 py-2.5 text-right font-semibold whitespace-nowrap">
-                    G · Pemakaian
+                    Pemakaian
                   </th>
                   <th className="w-28 border border-blue-600 px-2.5 py-2.5 text-right font-semibold whitespace-nowrap">
-                    H · Tarif 1–30
+                    Tarif 1–30
                   </th>
-                  <th
-                    className="w-32 border border-blue-600 bg-blue-800/80 px-2.5 py-2.5 text-right font-semibold whitespace-nowrap"
-                    title="1–30 m³ × Tarif 1, 31+ m³ × Rp 2.000"
-                  >
-                    I · Tagihan Air
+                  <th className="w-32 border border-blue-600 bg-blue-800/80 px-2.5 py-2.5 text-right font-semibold whitespace-nowrap">
+                    Tagihan Air
                   </th>
-                  <th
-                    className="w-24 border border-blue-600 px-2 py-2.5 text-center font-semibold whitespace-nowrap"
-                    title="Jumlah bulan terlambat (0 = tepat waktu)"
-                  >
-                    J · Telat (Bln)
+                  <th className="w-24 border border-blue-600 px-2 py-2.5 text-center font-semibold whitespace-nowrap">
+                    Telat (Bln)
                   </th>
-                  <th
-                    className="w-28 border border-blue-600 bg-blue-800/80 px-2.5 py-2.5 text-right font-semibold whitespace-nowrap"
-                    title="1 bln: 2.500, 2 bln: 5.000+2.500, 3 bln: 7.500+2.500"
-                  >
-                    K · Denda (Rp)
+                  <th className="w-28 border border-blue-600 bg-blue-800/80 px-2.5 py-2.5 text-right font-semibold whitespace-nowrap">
+                    Denda (Rp)
                   </th>
-                  <th
-                    className="w-28 border border-blue-600 bg-blue-800/80 px-2.5 py-2.5 text-right font-semibold whitespace-nowrap"
-                    title="Biaya admin bulanan saat meteran dicatat"
-                  >
+                  <th className="w-28 border border-blue-600 bg-blue-800/80 px-2.5 py-2.5 text-right font-semibold whitespace-nowrap">
                     Admin (Rp)
                   </th>
-                  <th
-                    className="w-32 border border-blue-600 bg-blue-900 px-2.5 py-2.5 text-right font-semibold whitespace-nowrap"
-                    title="Tagihan Air + Biaya Admin + Denda"
-                  >
-                    L · Total Bayar
+                  <th className="w-32 border border-blue-600 bg-blue-900 px-2.5 py-2.5 text-right font-semibold whitespace-nowrap">
+                    Total Bayar
                   </th>
                   <th className="w-32 border border-blue-600 px-2.5 py-2.5 font-semibold whitespace-nowrap">
-                    M · Status
+                    Status
                   </th>
                   <th className="w-32 border border-blue-600 px-2.5 py-2.5 font-semibold whitespace-nowrap">
-                    N · Periode
+                    Periode
                   </th>
                   <th className="w-32 border border-blue-600 px-2.5 py-2.5 font-semibold whitespace-nowrap">
-                    O · No WA / HP
+                    No WA / HP
                   </th>
                   <th className="w-36 border border-blue-600 px-2 py-2.5 text-center font-semibold">
                     Aksi
@@ -2319,20 +1797,16 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                 {visibleRows.map((row, rIdx) => {
                   const rowBg = row.hasError
                     ? 'bg-red-50/70'
-                    : row.isDirty
-                    ? 'bg-blue-50/60'
                     : rIdx % 2 === 0
                     ? 'bg-white'
                     : 'bg-slate-50/50';
 
                   return (
                     <tr key={row.sheetRowNumber} className={`${rowBg} hover:bg-blue-50/40`}>
-                      {/* Sticky Row Gutter */}
                       <td className="sticky left-0 z-10 border border-slate-300 bg-slate-100 px-2 py-1 text-center font-mono-num text-[11px] font-semibold text-slate-500">
                         {row.sheetRowNumber - 1}
                       </td>
 
-                      {/* Col A: No */}
                       <td className="border border-slate-300 p-0">
                         <input
                           type="number"
@@ -2347,7 +1821,6 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                         />
                       </td>
 
-                      {/* Col B: No Meter */}
                       <td className="border border-slate-300 p-0">
                         <input
                           type="text"
@@ -2362,7 +1835,6 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                         />
                       </td>
 
-                      {/* Col C: Nama Pelanggan */}
                       <td className="border border-slate-300 p-0">
                         <input
                           type="text"
@@ -2378,7 +1850,6 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                         />
                       </td>
 
-                      {/* Col D: Alamat / RT-RW */}
                       <td className="border border-slate-300 p-0">
                         <input
                           type="text"
@@ -2394,7 +1865,6 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                         />
                       </td>
 
-                      {/* Col E: Meter Awal */}
                       <td className="border border-slate-300 p-0">
                         <input
                           type="number"
@@ -2414,7 +1884,6 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                         />
                       </td>
 
-                      {/* Col F: Meter Akhir */}
                       <td className="border border-slate-300 p-0 bg-blue-50/30">
                         <input
                           type="number"
@@ -2436,7 +1905,6 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                         />
                       </td>
 
-                      {/* Col G: Pemakaian (Computed Formula) */}
                       <td className="border border-slate-300 bg-slate-50/90 px-2.5 py-1 text-right font-mono-num">
                         {row.hasError ? (
                           <span className="inline-flex items-center gap-1 font-sans text-[11px] font-bold text-red-700">
@@ -2452,7 +1920,6 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                         )}
                       </td>
 
-                      {/* Col H: Harga / m3 */}
                       <td className="border border-slate-300 p-0">
                         <input
                           type="number"
@@ -2472,25 +1939,10 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                         />
                       </td>
 
-                      {/* Col I: Tagihan Air (Computed Tiered Formula) */}
-                      <td
-                        className="border border-slate-300 bg-slate-50/90 px-2.5 py-1 text-right font-mono-num font-semibold text-slate-900 whitespace-nowrap"
-                        title={
-                          row.isRecorded && !row.hasError
-                            ? row.tier2Usage > 0
-                              ? `1–30 m³: ${formatNumber(row.tier1Usage)}×${formatNumber(
-                                  row.harga
-                                )} + ≥31 m³: ${formatNumber(row.tier2Usage)}×${formatNumber(
-                                  tier2Price
-                                )}`
-                              : `${formatNumber(row.tier1Usage)} m³ × ${formatNumber(row.harga)}`
-                            : undefined
-                        }
-                      >
+                      <td className="border border-slate-300 bg-slate-50/90 px-2.5 py-1 text-right font-mono-num font-semibold text-slate-900 whitespace-nowrap">
                         {row.isRecorded && !row.hasError ? formatRupiah(row.tagihanAir) : '—'}
                       </td>
 
-                      {/* Col J: Telat (Bulan) */}
                       <td className="border border-slate-300 p-0">
                         <input
                           type="number"
@@ -2512,22 +1964,18 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                         />
                       </td>
 
-                      {/* Col K: Denda (Computed Tiered Fine) */}
                       <td
                         className={`border border-slate-300 bg-slate-50/90 px-2.5 py-1 text-right font-mono-num whitespace-nowrap ${
                           row.denda > 0 ? 'font-semibold text-red-700' : 'text-slate-400'
                         }`}
-                        title={row.dendaBreakdown}
                       >
                         {row.denda > 0 ? formatRupiah(row.denda) : 'Rp 0'}
                       </td>
 
-                      {/* Biaya Admin Bulanan */}
                       <td className="border border-slate-300 bg-slate-50/90 px-2.5 py-1 text-right font-mono-num text-slate-700 whitespace-nowrap">
                         {row.isRecorded && !row.hasError ? formatRupiah(row.biayaAdmin) : '—'}
                       </td>
 
-                      {/* Col L: Total Bayar (Tagihan Air + Biaya Admin + Denda) */}
                       <td className="border border-slate-300 bg-blue-50/50 px-2.5 py-1 text-right font-mono-num font-bold text-blue-900 whitespace-nowrap">
                         {row.hasError
                           ? '—'
@@ -2536,7 +1984,6 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                           : '—'}
                       </td>
 
-                      {/* Col M: Status Bayar */}
                       <td className="border border-slate-300 p-0">
                         <select
                           value={row.status}
@@ -2559,7 +2006,6 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                         </select>
                       </td>
 
-                      {/* Col N: Periode */}
                       <td className="border border-slate-300 p-0">
                         <input
                           type="text"
@@ -2574,7 +2020,6 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                         />
                       </td>
 
-                      {/* Col O: No WA / HP */}
                       <td className="border border-slate-300 p-0">
                         <input
                           type="text"
@@ -2590,7 +2035,6 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                         />
                       </td>
 
-                      {/* Actions: Bayar, Cetak Struk, Send WA & Delete */}
                       <td className="border border-slate-300 px-1 py-1 text-center">
                         <div className="flex items-center justify-center gap-1">
                           <button
@@ -2683,7 +2127,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
         </div>
       </div>
 
-      {/* Explicit Confirmation Modal for ALL Google Sheet Mutations */}
+      {/* Confirmation Modal */}
       <ConfirmModal
         isOpen={Boolean(confirmState)}
         title={confirmState?.title || ''}
@@ -2696,7 +2140,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
         onCancel={() => setConfirmState(null)}
       />
 
-      {/* WhatsApp Bill & Report Modal */}
+      {/* WhatsApp Modal */}
       <WhatsAppModal
         isOpen={waModalState.isOpen}
         mode={waModalState.mode}
@@ -2708,7 +2152,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
             : null
         }
         allRows={computedRows}
-        sheetTitle={activeWorkspaceTitle}
+        sheetTitle={workbook.title}
         onUpdatePhone={(sheetRowNumber, phone) =>
           updateCell(sheetRowNumber, 'noWa', phone)
         }
@@ -2717,7 +2161,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
         }
       />
 
-      {/* Dedicated Receipt Print Modal (Thermal & A4/A5) */}
+      {/* Receipt Print Modal */}
       <ReceiptPrintModal
         isOpen={Boolean(receiptRow)}
         row={
@@ -2727,12 +2171,12 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
             : null
         }
         allRows={computedRows.filter((r) => r.nama || r.isRecorded)}
-        sourceTitle={activeWorkspaceTitle}
+        sourceTitle={workbook.title}
         onSelectRow={(selected) => setReceiptRow(selected)}
         onClose={() => setReceiptRow(null)}
       />
 
-      {/* Payment & Automatic Change Calculator Modal */}
+      {/* Payment Modal */}
       <PaymentModal
         isOpen={Boolean(paymentRow)}
         row={
@@ -2742,7 +2186,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
             : null
         }
         allRows={computedRows.filter((r) => r.nama || r.isRecorded)}
-        isSandboxMode={isSandboxMode}
+        isSandboxMode={true}
         onSelectRow={(selected) => setPaymentRow(selected)}
         onConfirmPayment={async (targetRow) => {
           await handleConfirmPayment(targetRow.sheetRowNumber);
@@ -2757,6 +2201,277 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
         onOpenReceipt={(updatedRow) => setReceiptRow(updatedRow)}
         onClose={() => setPaymentRow(null)}
       />
+
+      <AdminAccessModal
+        isOpen={showAdminAccessModal}
+        currentAdminEmail={adminEmail}
+        onClose={() => setShowAdminAccessModal(false)}
+        onAccountsUpdated={onAuthConfigUpdated}
+      />
+
+      {/* Edit Meteran & Data Pelanggan Modal */}
+      {editingDraft && (() => {
+        const preview = computeMeterRow(
+          editingDraft,
+          false,
+          activeTariff,
+          activeFineConfig,
+          activeAdminFeeConfig
+        );
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Edit Data Pelanggan"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+          >
+            <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+              <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900">
+                    Edit Pelanggan &amp; Meteran
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    {editingDraft.noMeter} · {editingDraft.periode}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingDraft(null)}
+                  aria-label="Tutup"
+                  className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  updateWorkbookRows((prevRows) =>
+                    prevRows.map((r) =>
+                      r.sheetRowNumber === editingDraft.sheetRowNumber
+                        ? editingDraft
+                        : r
+                    )
+                  );
+                  setStatusBanner({
+                    type: 'success',
+                    text: `Data ${editingDraft.nama || editingDraft.noMeter} berhasil diperbarui.`,
+                  });
+                  setEditingDraft(null);
+                }}
+                className="mt-4 space-y-3"
+              >
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Nomor ID
+                    </label>
+                    <input
+                      type="text"
+                      value={editingDraft.noMeter}
+                      onChange={(e) =>
+                        setEditingDraft({ ...editingDraft, noMeter: e.target.value })
+                      }
+                      className="font-mono-num mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Nama Pelanggan
+                    </label>
+                    <input
+                      type="text"
+                      value={editingDraft.nama}
+                      onChange={(e) =>
+                        setEditingDraft({ ...editingDraft, nama: e.target.value })
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Nomor WA / HP
+                    </label>
+                    <input
+                      type="text"
+                      value={editingDraft.noWa}
+                      placeholder="08..."
+                      onChange={(e) =>
+                        setEditingDraft({ ...editingDraft, noWa: e.target.value })
+                      }
+                      className="font-mono-num mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Alamat / RT-RW
+                    </label>
+                    <input
+                      type="text"
+                      value={editingDraft.alamat}
+                      onChange={(e) =>
+                        setEditingDraft({ ...editingDraft, alamat: e.target.value })
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Meter Awal (m³)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editingDraft.meterAwal}
+                      onChange={(e) =>
+                        setEditingDraft({
+                          ...editingDraft,
+                          meterAwal: Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
+                      className="font-mono-num mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Meter Akhir (m³)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editingDraft.meterAkhir === null ? '' : editingDraft.meterAkhir}
+                      placeholder="Belum"
+                      onChange={(e) => {
+                        const nextMeter =
+                          e.target.value === ''
+                            ? null
+                            : Math.max(0, Number(e.target.value));
+                        setEditingDraft({
+                          ...editingDraft,
+                          meterAkhir: nextMeter,
+                          status:
+                            nextMeter === null ? 'Belum Lunas' : editingDraft.status,
+                        });
+                      }}
+                      className="font-mono-num mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-blue-900 focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Telat (Bulan)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={editingDraft.telatBulan}
+                      onChange={(e) =>
+                        setEditingDraft({
+                          ...editingDraft,
+                          telatBulan: Math.max(0, Math.floor(Number(e.target.value) || 0)),
+                        })
+                      }
+                      className="font-mono-num mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <span className="block text-xs font-semibold text-slate-700">
+                      Status Pembayaran
+                    </span>
+                    <div
+                      className={`mt-1 flex h-[38px] items-center gap-1.5 rounded-lg border px-3 text-sm font-bold ${
+                        editingDraft.status === 'Lunas'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          : 'border-amber-200 bg-amber-50 text-amber-800'
+                      }`}
+                    >
+                      {editingDraft.status === 'Lunas' ? (
+                        <>
+                          <CheckCircle2 className="h-4 w-4 shrink-0" />
+                          <span>Lunas</span>
+                        </>
+                      ) : (
+                        <>
+                          <Clock className="h-4 w-4 shrink-0" />
+                          <span>Belum Lunas (otomatis)</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Periode
+                    </label>
+                    <input
+                      type="text"
+                      value={editingDraft.periode}
+                      onChange={(e) =>
+                        setEditingDraft({ ...editingDraft, periode: e.target.value })
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Live Calculation Summary */}
+                <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3.5 text-xs text-slate-700">
+                  <div className="flex items-center justify-between">
+                    <span>Pemakaian Air</span>
+                    <span className="font-mono-num font-bold text-slate-900">
+                      {preview.hasError
+                        ? 'Meter Akhir lebih kecil dari Meter Awal'
+                        : preview.isRecorded
+                        ? `${formatNumber(preview.pemakaian)} m³`
+                        : 'Belum dicatat'}
+                    </span>
+                  </div>
+                  {editingDraft.telatBulan > 0 && (
+                    <div className="mt-1.5 flex items-center justify-between border-t border-blue-200 pt-1.5">
+                      <span>Denda ({preview.dendaBreakdown})</span>
+                      <span className="font-mono-num font-semibold text-slate-900">
+                        {formatRupiah(preview.denda)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="mt-1.5 flex items-center justify-between border-t border-blue-200 pt-1.5 text-sm">
+                    <span className="font-semibold text-blue-900">Total Bayar</span>
+                    <span className="font-mono-num font-extrabold text-blue-800">
+                      {preview.hasError ? '—' : formatRupiah(preview.tagihan)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingDraft(null)}
+                    className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-blue-700 px-5 py-2 text-sm font-bold text-white hover:bg-blue-800"
+                  >
+                    Simpan Perubahan
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

@@ -6,8 +6,13 @@ export interface TierTariffConfig {
   tier2Price: number;
 }
 
+export type FineStartTiming = 'this_month' | 'next_month';
+
 export interface FineConfig {
   baseFine: number;
+  startTiming?: FineStartTiming;
+  startDay?: number;
+  effectiveStartDate?: string;
 }
 
 export interface AdminFeeConfig {
@@ -107,5 +112,6 @@ export interface SandboxDataset {
   periodes: string[];
   activePeriode: string;
   sheetsByName: Record<string, MeterRecord[]>;
+  fineConfig?: FineConfig;
 }
 

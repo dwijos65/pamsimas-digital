@@ -1,8 +1,7 @@
+import { verifyAdminRequest } from '../../lib/authServer.ts';
 import {
-  extractBearerToken,
   loadSnapshotFromStore,
   saveSnapshotToStore,
-  verifyGoogleSheetsAccess,
 } from '../../lib/publicBills.ts';
 
 export default async function handler(req: any, res: any) {
@@ -10,15 +9,17 @@ export default async function handler(req: any, res: any) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const token = extractBearerToken(req.headers?.authorization);
+  const appSession = String(req.headers?.['x-app-session'] || '').trim();
   const current = loadSnapshotFromStore();
-  if (!token || !current) {
-    return res.status(401).json({ error: 'Diperlukan autentikasi Google.' });
+  if (!current) {
+    return res.status(200).json({ ok: true });
   }
 
-  const isAuthorized = await verifyGoogleSheetsAccess(token, current.spreadsheetId);
-  if (!isAuthorized) {
-    return res.status(403).json({ error: 'Token tidak valid untuk spreadsheet ini.' });
+  const adminCheck = await verifyAdminRequest('', appSession);
+  if (!adminCheck.authorized) {
+    return res.status(403).json({
+      error: adminCheck.reason || 'Hanya Admin yang dapat menghapus publikasi data tagihan.',
+    });
   }
 
   saveSnapshotToStore(null);

@@ -2,14 +2,22 @@ import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import {
-  extractBearerToken,
+  claimInitialAdminAccount,
+  getAuthConfigStatus,
+  listPublicAdminAccounts,
+  removeAdminAccount,
+  signAppSessionToken,
+  upsertAdminAccount,
+  verifyAdminEmailAndPasscode,
+  verifyAdminRequest,
+} from './lib/authServer.ts';
+import {
   fetchPublicGoogleSheetGviz,
   getDefaultPublicSheetConfig,
   loadSnapshotFromStore,
   sanitizePublicSnapshot,
   saveSnapshotToStore,
   searchPublicBillsServer,
-  verifyGoogleSheetsAccess,
   type PublicSnapshot,
   type ServerLookupMode,
 } from './lib/publicBills.ts';
@@ -22,6 +30,125 @@ async function startServer() {
 
   app.use(express.json({ limit: '5mb' }));
 
+  // Role & Auth endpoints (Pelanggan tanpa kode vs Admin Email & Passcode)
+  app.get('/api/auth/config', (_req, res) => {
+    return res.json(getAuthConfigStatus());
+  });
+
+  app.post('/api/auth/customer-login', (req, res) => {
+    const customerName = String(req.body?.customerName || '').trim().slice(0, 80);
+
+    const sessionToken = signAppSessionToken({
+      role: 'customer',
+      sub: customerName || 'Pelanggan',
+      name: customerName || 'Pelanggan',
+    });
+
+    return res.json({
+      ok: true,
+      role: 'customer',
+      customerName: customerName || '',
+      sessionToken,
+    });
+  });
+
+  app.post('/api/auth/admin-login', (req, res) => {
+    const config = getAuthConfigStatus();
+    if (!config.adminPasscodeConfigured) {
+      return res.status(400).json({
+        code: 'ADMIN_PASSCODE_UNSET',
+        error:
+          'Email & passcode admin belum dibuat. Silakan buat Email & Passcode Admin terlebih dahulu.',
+      });
+    }
+
+    const result = verifyAdminEmailAndPasscode(
+      String(req.body?.email || ''),
+      String(req.body?.passcode || '')
+    );
+    if (result.ok === false) {
+      return res.status(401).json({ error: result.error });
+    }
+
+    const sessionToken = signAppSessionToken({
+      role: 'admin',
+      sub: result.email,
+      name: result.email,
+    });
+
+    return res.json({
+      ok: true,
+      role: 'admin',
+      email: result.email,
+      name: result.email,
+      sessionToken,
+    });
+  });
+
+  app.post('/api/auth/admin-claim', (req, res) => {
+    const result = claimInitialAdminAccount(
+      String(req.body?.email || ''),
+      String(req.body?.passcode || '')
+    );
+    if (result.ok === false) {
+      return res.status(400).json({ error: result.error });
+    }
+
+    const sessionToken = signAppSessionToken({
+      role: 'admin',
+      sub: result.email,
+      name: result.email,
+    });
+
+    return res.json({
+      ok: true,
+      role: 'admin',
+      email: result.email,
+      name: result.email,
+      sessionToken,
+    });
+  });
+
+  app.get('/api/auth/admin-accounts', async (req, res) => {
+    const appSession = String(req.headers['x-app-session'] || '').trim();
+    const authCheck = await verifyAdminRequest('', appSession);
+    if (!authCheck.authorized) {
+      return res.status(403).json({ error: authCheck.reason || 'Akses Admin ditolak.' });
+    }
+    return res.json({ accounts: listPublicAdminAccounts() });
+  });
+
+  app.post('/api/auth/admin-accounts', async (req, res) => {
+    const appSession = String(req.headers['x-app-session'] || '').trim();
+    const authCheck = await verifyAdminRequest('', appSession);
+    if (!authCheck.authorized) {
+      return res.status(403).json({ error: authCheck.reason || 'Akses Admin ditolak.' });
+    }
+    const result = upsertAdminAccount(
+      String(req.body?.email || ''),
+      String(req.body?.passcode || '')
+    );
+    if (result.ok === false) {
+      return res.status(400).json({ error: result.error });
+    }
+    return res.json({ ok: true, accounts: result.accounts });
+  });
+
+  app.delete('/api/auth/admin-accounts', async (req, res) => {
+    const appSession = String(req.headers['x-app-session'] || '').trim();
+    const authCheck = await verifyAdminRequest('', appSession);
+    if (!authCheck.authorized) {
+      return res.status(403).json({ error: authCheck.reason || 'Akses Admin ditolak.' });
+    }
+    const email = String(req.body?.email || req.query.email || '');
+    const result = removeAdminAccount(email);
+    if (result.ok === false) {
+      return res.status(400).json({ error: result.error });
+    }
+    return res.json({ ok: true, accounts: result.accounts });
+  });
+
+  // Public Bills lookup & Admin-only sync
   app.get('/api/public-bills/status', async (_req, res) => {
     if (cachedSnapshot) {
       return res.json({
@@ -93,7 +220,7 @@ async function startServer() {
     if (!sourceSnapshot) {
       return res.status(404).json({
         code: 'NO_SHEET_PUBLISHED',
-        error: 'Data tagihan Google Sheet belum dihubungkan oleh pengurus air desa.',
+        error: 'Data tagihan bulan ini belum dibagikan oleh Admin.',
       });
     }
 
@@ -122,22 +249,25 @@ async function startServer() {
   });
 
   app.post('/api/public-bills/sync', async (req, res) => {
-    const token = extractBearerToken(req.headers.authorization);
-    if (!token) {
-      return res.status(401).json({ error: 'Diperlukan autentikasi Google.' });
+    const appSession = String(req.headers['x-app-session'] || '').trim();
+    const adminCheck = await verifyAdminRequest('', appSession);
+    if (!adminCheck.authorized) {
+      return res.status(403).json({
+        error:
+          adminCheck.reason ||
+          'Hanya Admin yang dapat membagikan data tagihan.',
+      });
     }
 
     const body = req.body as PublicSnapshot;
-    if (!body?.spreadsheetId || !Array.isArray(body.records)) {
-      return res.status(400).json({ error: 'Payload data Google Sheet tidak valid.' });
+    if (!body || !Array.isArray(body.records)) {
+      return res.status(400).json({ error: 'Data tagihan tidak valid.' });
     }
 
-    const isAuthorized = await verifyGoogleSheetsAccess(token, body.spreadsheetId);
-    if (!isAuthorized) {
-      return res.status(403).json({ error: 'Token tidak memiliki akses ke Google Sheet tersebut.' });
-    }
-
-    const sanitized = sanitizePublicSnapshot(body);
+    const sanitized = sanitizePublicSnapshot({
+      ...body,
+      spreadsheetId: String(body.spreadsheetId || 'ttm-buku-desa').trim() || 'ttm-buku-desa',
+    });
     cachedSnapshot = sanitized;
     saveSnapshotToStore(sanitized);
 
@@ -149,14 +279,14 @@ async function startServer() {
   });
 
   app.delete('/api/public-bills', async (req, res) => {
-    const token = extractBearerToken(req.headers.authorization);
-    if (!token || !cachedSnapshot) {
-      return res.status(401).json({ error: 'Diperlukan autentikasi Google.' });
-    }
-
-    const isAuthorized = await verifyGoogleSheetsAccess(token, cachedSnapshot.spreadsheetId);
-    if (!isAuthorized) {
-      return res.status(403).json({ error: 'Token tidak valid untuk spreadsheet ini.' });
+    const appSession = String(req.headers['x-app-session'] || '').trim();
+    const adminCheck = await verifyAdminRequest('', appSession);
+    if (!adminCheck.authorized) {
+      return res.status(403).json({
+        error:
+          adminCheck.reason ||
+          'Hanya Admin yang dapat menghapus publikasi data tagihan.',
+      });
     }
 
     cachedSnapshot = null;

@@ -1,8 +1,10 @@
+import * as XLSX from 'xlsx';
 import type {
   AdminFeeConfig,
   ColumnMapping,
   ComputedMeterRow,
   FineConfig,
+  FineStartTiming,
   MeterRecord,
   PaymentStatus,
   SandboxDataset,
@@ -364,6 +366,78 @@ export function calculateTieredBill(
   };
 }
 
+export function toLocalIsoDate(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getDaysInMonth(year: number, monthIndex0: number): number {
+  return new Date(year, monthIndex0 + 1, 0).getDate();
+}
+
+export function getFineTargetMonthInfo(
+  timing: FineStartTiming,
+  referenceDate: Date = new Date()
+): {
+  year: number;
+  monthIndex0: number;
+  label: string;
+  maxDay: number;
+} {
+  const offset = timing === 'next_month' ? 1 : 0;
+  const target = new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth() + offset,
+    1
+  );
+  const year = target.getFullYear();
+  const monthIndex0 = target.getMonth();
+  const label = new Intl.DateTimeFormat('id-ID', {
+    month: 'long',
+    year: 'numeric',
+  }).format(target);
+  return {
+    year,
+    monthIndex0,
+    label,
+    maxDay: getDaysInMonth(year, monthIndex0),
+  };
+}
+
+export function resolveFineEffectiveDate(
+  timing: FineStartTiming,
+  dayOfMonth: number,
+  referenceDate: Date = new Date()
+): string {
+  const { year, monthIndex0, maxDay } = getFineTargetMonthInfo(timing, referenceDate);
+  const clampedDay = Math.max(1, Math.min(maxDay, Math.floor(dayOfMonth) || 1));
+  return `${year}-${String(monthIndex0 + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+}
+
+export function formatIndonesianDate(isoDate: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!match) return isoDate;
+  const year = Number(match[1]);
+  const monthIndex0 = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const d = new Date(year, monthIndex0, day);
+  return new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(d);
+}
+
+export function isFineEffectiveOnDate(
+  fineConfig?: FineConfig,
+  referenceDate: Date = new Date()
+): boolean {
+  if (!fineConfig?.effectiveStartDate) return true;
+  return toLocalIsoDate(referenceDate) >= fineConfig.effectiveStartDate;
+}
+
 export function calculateTieredFine(
   telatBulan: number,
   fineConfig: FineConfig = DEFAULT_FINE_CONFIG
@@ -380,6 +454,14 @@ export function calculateTieredFine(
       telatBulan: 0,
       denda: 0,
       breakdownText: 'Tepat waktu (Rp 0)',
+    };
+  }
+
+  if (!isFineEffectiveOnDate(fineConfig) && fineConfig.effectiveStartDate) {
+    return {
+      telatBulan: months,
+      denda: 0,
+      breakdownText: `Belum berlaku (mulai ${formatIndonesianDate(fineConfig.effectiveStartDate)})`,
     };
   }
 
@@ -1487,4 +1569,342 @@ export function searchMeterCustomers<T extends { noMeter: string; nama: string }
 
   return nameMatches;
 }
+
+export function create400CustomerWorkbook(
+  title = 'Buku Meteran Air TTM Desa',
+  defaultPrice = DEFAULT_TIER_TARIFF.tier1Price,
+  periode = getCurrentIndonesianPeriode()
+): SandboxDataset {
+  const rows = generateTemplateRows(400, defaultPrice, periode, 1);
+  return {
+    title: title.trim() || 'Buku Meteran Air TTM Desa',
+    periodes: [periode],
+    activePeriode: periode,
+    sheetsByName: {
+      [periode]: rows,
+    },
+  };
+}
+
+function escapeCsvCell(value: string | number | null): string {
+  const str = value === null || value === undefined ? '' : String(value);
+  if (/[",\n\r;]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function exportRowsToCsv(
+  rows: ComputedMeterRow[],
+  workbookTitle = 'TTM-Air-Desa',
+  periode = ''
+): void {
+  const headers = [
+    'No',
+    'No Meter',
+    'Nama Pelanggan',
+    'Alamat / RT-RW',
+    'Meter Awal',
+    'Meter Akhir',
+    'Pemakaian (m3)',
+    'Harga / m3',
+    'Tagihan Air (Rp)',
+    'Biaya Admin (Rp)',
+    'Telat (Bulan)',
+    'Denda (Rp)',
+    'Total Bayar (Rp)',
+    'Status Bayar',
+    'Periode',
+    'No WA / HP',
+  ];
+
+  const lines = [
+    headers.map((h) => escapeCsvCell(h)).join(','),
+    ...rows.map((r) =>
+      [
+        r.no,
+        r.noMeter,
+        r.nama,
+        r.alamat,
+        r.meterAwal,
+        r.meterAkhir === null ? '' : r.meterAkhir,
+        r.isRecorded && !r.hasError ? r.pemakaian : 0,
+        r.harga,
+        r.isRecorded && !r.hasError ? r.tagihanAir : 0,
+        r.isRecorded && !r.hasError ? r.biayaAdmin : 0,
+        r.telatBulan,
+        r.denda,
+        r.hasError ? 0 : r.tagihan,
+        r.status,
+        r.periode,
+        r.noWa,
+      ]
+        .map((c) => escapeCsvCell(c))
+        .join(',')
+    ),
+  ];
+
+  const bom = '\uFEFF';
+  const blob = new Blob([bom + lines.join('\r\n')], {
+    type: 'text/csv;charset=utf-8;',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const safeName = `${workbookTitle}-${periode || 'data'}`
+    .replace(/[^a-zA-Z0-9-_]+/g, '-')
+    .replace(/-+/g, '-');
+  a.href = url;
+  a.download = `${safeName}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function splitCsvLine(line: string, delimiter: string): string[] {
+  const result: string[] = [];
+  let current = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      result.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  result.push(current.trim());
+  return result;
+}
+
+export function exportRowsToExcel(
+  rows: ComputedMeterRow[],
+  workbookTitle = 'TTM-Air-Desa',
+  periode = ''
+): void {
+  const headers = [
+    'No',
+    'Nomor ID',
+    'Nama Pelanggan',
+    'Alamat / RT-RW',
+    'Meter Awal',
+    'Meter Akhir',
+    'Pemakaian (m3)',
+    'Harga / m3',
+    'Tagihan Air (Rp)',
+    'Biaya Admin (Rp)',
+    'Telat (Bulan)',
+    'Denda (Rp)',
+    'Total Bayar (Rp)',
+    'Status Bayar',
+    'Periode',
+    'No WA / HP',
+  ];
+
+  const dataRows = rows.map((r) => [
+    r.no,
+    r.noMeter,
+    r.nama,
+    r.alamat,
+    r.meterAwal,
+    r.meterAkhir === null ? '' : r.meterAkhir,
+    r.isRecorded && !r.hasError ? r.pemakaian : 0,
+    r.harga,
+    r.isRecorded && !r.hasError ? r.tagihanAir : 0,
+    r.isRecorded && !r.hasError ? r.biayaAdmin : 0,
+    r.telatBulan,
+    r.denda,
+    r.hasError ? 0 : r.tagihan,
+    r.status,
+    r.periode,
+    r.noWa,
+  ]);
+
+  const worksheet = XLSX.utils.aoa_to_sheet([headers, ...dataRows]);
+  const workbook = XLSX.utils.book_new();
+  const safeSheetName = (periode || 'Tagihan').replace(/[\\/?*[\]:]/g, '-').slice(0, 31);
+  XLSX.utils.book_append_sheet(workbook, worksheet, safeSheetName || 'Tagihan');
+
+  const safeFileName = `${workbookTitle}-${periode || 'data'}`
+    .replace(/[^a-zA-Z0-9-_]+/g, '-')
+    .replace(/-+/g, '-');
+  XLSX.writeFile(workbook, `${safeFileName}.xlsx`);
+}
+
+function mapSheetMatrixToMeterRows(
+  matrix: string[][],
+  defaultPrice = DEFAULT_TIER_TARIFF.tier1Price,
+  defaultPeriode = getCurrentIndonesianPeriode()
+): MeterRecord[] {
+  const nonEmptyRows = matrix.filter((row) =>
+    row.some((cell) => String(cell ?? '').trim() !== '')
+  );
+  if (nonEmptyRows.length < 2) return [];
+
+  // Detect header row within first 10 rows (handles Excel files with title rows)
+  let headerRowIdx = 0;
+  for (let i = 0; i < Math.min(10, nonEmptyRows.length); i++) {
+    const joined = nonEmptyRows[i].map((c) => String(c ?? '').toLowerCase()).join(' ');
+    if (
+      joined.includes('nama') ||
+      joined.includes('no meter') ||
+      joined.includes('nomor id') ||
+      joined.includes('meter awal')
+    ) {
+      headerRowIdx = i;
+      break;
+    }
+  }
+
+  const headerCols = nonEmptyRows[headerRowIdx].map((h) =>
+    String(h ?? '').trim().toLowerCase()
+  );
+
+  const findIdx = (kws: string[], fallback: number) => {
+    const idx = headerCols.findIndex((h) => kws.some((k) => h.includes(k)));
+    return idx >= 0 ? idx : fallback;
+  };
+
+  const noMeterIdx = findIdx(
+    ['no meter', 'no. meter', 'nomor meter', 'nometer', 'nomor id', 'no id', 'id pelanggan'],
+    1
+  );
+  const noIdx = headerCols.findIndex(
+    (h, idx) => idx !== noMeterIdx && (h === 'no' || h === 'no.' || h === 'nomor')
+  );
+  const namaIdx = findIdx(['nama', 'pelanggan'], 2);
+  const alamatIdx = findIdx(['alamat', 'rt', 'rw', 'dusun'], 3);
+  const awalIdx = findIdx(['meter awal', 'awal', 'stand awal'], 4);
+  const akhirIdx = findIdx(['meter akhir', 'akhir', 'stand akhir'], 5);
+  const hargaIdx = findIdx(['harga', 'tarif'], 7);
+  const telatIdx = headerCols.findIndex(
+    (h) => h.includes('telat') || h.includes('tunggakan')
+  );
+  const statusIdx = findIdx(['status', 'lunas'], -1);
+  const periodeIdx = findIdx(['periode', 'bulan'], -1);
+  const waIdx = headerCols.findIndex(
+    (h) => h.includes('wa') || h.includes('hp') || h.includes('telepon') || h.includes('telp')
+  );
+
+  const records: MeterRecord[] = [];
+  let seq = 1;
+  for (let i = headerRowIdx + 1; i < nonEmptyRows.length; i++) {
+    const cols = nonEmptyRows[i];
+    const rawNoMeter = String(cols[noMeterIdx] ?? '').trim();
+    const nama = String(cols[namaIdx] ?? '').trim();
+    const alamat = String(cols[alamatIdx] ?? '').trim();
+    if (!nama && !rawNoMeter) continue;
+
+    const noMeter = rawNoMeter || `TTM-${String(seq).padStart(3, '0')}`;
+    const meterAwal = Math.max(
+      0,
+      Number(String(cols[awalIdx] ?? '0').replace(/[^\d.-]/g, '')) || 0
+    );
+    const rawAkhir = String(cols[akhirIdx] ?? '').trim();
+    const parsedAkhir = rawAkhir ? Number(rawAkhir.replace(/[^\d.-]/g, '')) : NaN;
+    const meterAkhir =
+      rawAkhir !== '' && Number.isFinite(parsedAkhir) ? Math.max(0, parsedAkhir) : null;
+    const harga = Math.max(
+      0,
+      Number(String(cols[hargaIdx] ?? '').replace(/[^\d.-]/g, '')) || defaultPrice
+    );
+    const telatBulan =
+      telatIdx >= 0
+        ? Math.max(
+            0,
+            Math.floor(Number(String(cols[telatIdx] ?? '0').replace(/[^\d.-]/g, '')) || 0)
+          )
+        : 0;
+    const rawStatus = statusIdx >= 0 ? String(cols[statusIdx] ?? '').toLowerCase() : '';
+    const status: PaymentStatus =
+      rawStatus.includes('lunas') && !rawStatus.includes('belum')
+        ? 'Lunas'
+        : 'Belum Lunas';
+    const periode =
+      periodeIdx >= 0 && cols[periodeIdx]
+        ? String(cols[periodeIdx]).trim()
+        : defaultPeriode;
+    const noWa = waIdx >= 0 ? String(cols[waIdx] ?? '').trim() : '';
+
+    records.push({
+      sheetRowNumber: seq + 1,
+      no: noIdx >= 0 ? Number(String(cols[noIdx] ?? '').replace(/[^\d]/g, '')) || seq : seq,
+      noMeter,
+      nama,
+      alamat,
+      noWa,
+      meterAwal,
+      meterAkhir,
+      harga,
+      telatBulan,
+      status,
+      periode,
+    });
+    seq++;
+  }
+
+  return records;
+}
+
+export function parseCsvToMeterRows(
+  csvText: string,
+  defaultPrice = DEFAULT_TIER_TARIFF.tier1Price,
+  defaultPeriode = getCurrentIndonesianPeriode()
+): MeterRecord[] {
+  const cleanText = csvText.replace(/^\uFEFF/, '');
+  const rawLines = cleanText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  if (rawLines.length < 2) return [];
+
+  const firstLine = rawLines[0];
+  const delimiter =
+    (firstLine.match(/;/g)?.length || 0) > (firstLine.match(/,/g)?.length || 0)
+      ? ';'
+      : ',';
+
+  const matrix = rawLines.map((line) => splitCsvLine(line, delimiter));
+  return mapSheetMatrixToMeterRows(matrix, defaultPrice, defaultPeriode);
+}
+
+export async function parseExcelFileToMeterRows(
+  file: File,
+  defaultPrice = DEFAULT_TIER_TARIFF.tier1Price,
+  defaultPeriode = getCurrentIndonesianPeriode()
+): Promise<MeterRecord[]> {
+  const lowerName = file.name.toLowerCase();
+  if (lowerName.endsWith('.csv')) {
+    const text = await file.text();
+    return parseCsvToMeterRows(text, defaultPrice, defaultPeriode);
+  }
+
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer, { type: 'array' });
+  const firstSheetName = workbook.SheetNames[0];
+  if (!firstSheetName) return [];
+
+  const sheet = workbook.Sheets[firstSheetName];
+  const rawMatrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+    header: 1,
+    defval: '',
+    raw: false,
+  });
+
+  const matrix: string[][] = rawMatrix.map((row) =>
+    Array.isArray(row) ? row.map((cell) => String(cell ?? '').trim()) : []
+  );
+  return mapSheetMatrixToMeterRows(matrix, defaultPrice, defaultPeriode);
+}
+
 

@@ -14,7 +14,7 @@ import {
   User,
   Hash,
 } from 'lucide-react';
-import type { ComputedMeterRow, PaymentStatus } from '../types/meter';
+import type { ComputedMeterRow, FineConfig, PaymentStatus } from '../types/meter';
 import {
   buildCustomerWaMessage,
   buildWaShareUrl,
@@ -23,7 +23,6 @@ import {
   DEFAULT_ADMIN_FEE_CONFIG,
   DEFAULT_FINE_CONFIG,
   DEFAULT_TIER_TARIFF,
-  extractSpreadsheetId,
   formatNumber,
   formatRupiah,
   searchMeterCustomers,
@@ -62,7 +61,11 @@ interface PublicStatus {
 interface CustomerBillPageProps {
   liveRows: ComputedMeterRow[] | null;
   liveSheetTitle: string | null;
+  fineConfig?: FineConfig;
   isSandboxMode?: boolean;
+  userRole?: 'guest' | 'customer' | 'admin';
+  customerLoginName?: string;
+  onLogout?: () => Promise<void> | void;
   onLoadSampleData?: () => void;
   onGoToAdmin: () => void;
 }
@@ -84,21 +87,23 @@ function toBillResult(row: ComputedMeterRow, sourceTitle: string | null): BillRe
     tagihan: row.tagihan,
     status: row.status,
     periode: row.periode,
-    sourceTitle: sourceTitle || 'Google Sheet TTM',
+    sourceTitle: sourceTitle || 'Data Tagihan TTM',
   };
 }
 
 export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
   liveRows,
   liveSheetTitle,
+  fineConfig = DEFAULT_FINE_CONFIG,
   isSandboxMode = false,
+  userRole = 'customer',
+  customerLoginName = '',
+  onLogout,
   onLoadSampleData,
   onGoToAdmin,
 }) => {
-  const [searchMode, setSearchMode] = useState<SearchLookupMode>('all');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [publicSheetInput, setPublicSheetInput] = useState('');
-  const [showPublicSheetInput, setShowPublicSheetInput] = useState(false);
+  const [searchMode, setSearchMode] = useState<SearchLookupMode>('name');
+  const [searchQuery, setSearchQuery] = useState(customerLoginName);
   const [billResult, setBillResult] = useState<BillResult | null>(null);
   const [matchResults, setMatchResults] = useState<BillResult[]>([]);
   const [totalMatches, setTotalMatches] = useState(0);
@@ -110,6 +115,7 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
   const [publicStatus, setPublicStatus] = useState<PublicStatus | null>(null);
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const searchBoxRef = useRef<HTMLDivElement>(null);
+  const didAutoSearchRef = useRef(false);
 
   // Check if URL has ?sheetId=...&sheetName=... or ?meter=... or ?q=...
   const [urlSheetId] = useState<string>(() => {
@@ -126,6 +132,9 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
     const meterParam = params.get('meter') || params.get('q') || params.get('nama');
     if (meterParam) {
       setSearchQuery(meterParam);
+      setSearchMode('all');
+    } else if (customerLoginName && !searchQuery) {
+      setSearchQuery(customerLoginName);
     }
 
     fetch('/api/public-bills/status')
@@ -136,7 +145,7 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
       .catch(() => {
         // ignore network check failure
       });
-  }, []);
+  }, [customerLoginName]);
 
   // Close suggestion dropdown when clicking outside
   useEffect(() => {
@@ -173,7 +182,7 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
       return;
     }
 
-    if (!publicStatus?.configured && !urlSheetId && !extractSpreadsheetId(publicSheetInput)) {
+    if (!publicStatus?.configured && !urlSheetId) {
       setSuggestions([]);
       return;
     }
@@ -181,8 +190,7 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        const extractedId =
-          extractSpreadsheetId(publicSheetInput) || urlSheetId || '';
+        const extractedId = urlSheetId || '';
         const params = new URLSearchParams({
           q: trimmed,
           mode: searchMode,
@@ -229,7 +237,6 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
     publicStatus?.configured,
     urlSheetId,
     urlSheetName,
-    publicSheetInput,
   ]);
 
   const handleSelectBill = (selected: BillResult, keepMatchList = false) => {
@@ -291,11 +298,10 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
       return;
     }
 
-    // 2. Otherwise query server public bill lookup / public Google Sheet GViz
+    // 2. Otherwise query server public bill lookup
     setIsSearching(true);
     try {
-      const extractedId =
-        extractSpreadsheetId(publicSheetInput) || urlSheetId || '';
+      const extractedId = urlSheetId || '';
       const params = new URLSearchParams({
         q: query,
         mode: searchMode,
@@ -345,6 +351,15 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
     }
   };
 
+  // Auto-search immediately if customer typed their name at login portal
+  useEffect(() => {
+    const initial = customerLoginName.trim();
+    if (!initial || didAutoSearchRef.current) return;
+    if (!isDataAvailable) return;
+    didAutoSearchRef.current = true;
+    void handleSearch();
+  }, [customerLoginName, isDataAvailable]);
+
   const handleReset = () => {
     setSearchQuery('');
     setSuggestions([]);
@@ -360,30 +375,38 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
     <div className="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-12">
       {/* Main Simple Villager Search Card */}
       <section className="no-print rounded-2xl border border-blue-200 bg-white p-6 shadow-sm sm:p-8">
-        <div className="flex items-start gap-4">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-700 text-white">
-            <Droplets className="h-6 w-6" />
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex items-start gap-4">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-700 text-white">
+              <Droplets className="h-6 w-6" />
+            </div>
+            <div>
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+                Cek Tagihan Air TTM
+              </h1>
+              <p className="mt-1.5 text-base leading-relaxed text-slate-600">
+                Cukup ketik <strong className="font-semibold text-slate-800">Nama Pelanggan</strong> Anda lalu tekan tombol pencarian untuk melihat pemakaian dan tagihan bulan ini.
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-              Cek Tagihan Air TTM
-            </h1>
-            <p className="mt-1.5 text-base leading-relaxed text-slate-600">
-              Ketik <strong className="font-semibold text-slate-800">Nama Pelanggan</strong> atau{' '}
-              <strong className="font-semibold text-slate-800">Nomor Meter</strong> Anda di bawah ini
-              untuk melihat pemakaian air dan jumlah tagihan bulan ini.
-            </p>
-          </div>
+
+          {userRole === 'customer' && onLogout && (
+            <button
+              type="button"
+              onClick={onLogout}
+              className="self-start rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              Keluar Pelanggan
+            </button>
+          )}
         </div>
 
-        {/* Source status summary - unboxed clean metadata */}
+        {/* Clean active data summary */}
         <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-100 pt-4 text-xs text-slate-500">
           {liveRows && liveRows.length > 0 ? (
             <>
               <span className="font-medium text-blue-700">
-                {isSandboxMode
-                  ? `Mode Ujicoba Sementara: ${liveSheetTitle}`
-                  : `Terhubung langsung ke Google Sheet: ${liveSheetTitle}`}
+                Data aktif: {liveSheetTitle || 'TTM Air Desa'}
               </span>
               <span aria-hidden="true">·</span>
               <span className="font-mono-num">{liveRows.length} pelanggan</span>
@@ -391,7 +414,7 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
           ) : publicStatus?.configured ? (
             <>
               <span className="font-medium text-blue-700">
-                Sumber data: {publicStatus.spreadsheetTitle}
+                Data aktif: {publicStatus.spreadsheetTitle || 'TTM Air Desa'}
               </span>
               <span aria-hidden="true">·</span>
               <span className="font-mono-num">{publicStatus.totalCustomers} pelanggan</span>
@@ -404,7 +427,7 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
             </>
           ) : (
             <span className="text-slate-500">
-              Belum ada data Google Sheet yang dipublikasikan oleh pengurus desa.
+              Data tagihan bulan ini belum dibagikan oleh Admin.
             </span>
           )}
         </div>
@@ -558,8 +581,14 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
               disabled={isSearching}
               className="inline-flex h-14 items-center justify-center gap-2 rounded-xl bg-blue-700 px-7 text-base font-bold text-white transition-colors hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-60 whitespace-nowrap shrink-0"
             >
-              <span>{isSearching ? 'Mencari...' : 'Cek Tagihan'}</span>
-              <ArrowRight className="h-5 w-5" />
+              <Search className="h-5 w-5" />
+              <span>
+                {isSearching
+                  ? 'Mencari...'
+                  : searchMode === 'name'
+                  ? 'Cari Nama Pelanggan'
+                  : 'Cari Tagihan'}
+              </span>
             </button>
           </div>
 
@@ -620,16 +649,20 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
           )}
         </form>
 
-        {/* Optional Public Sheet Link if not yet published */}
+        {/* Helpful notice when no bill data is published yet */}
         {!isDataAvailable && (
           <div className="mt-6 rounded-xl border border-blue-200 bg-blue-50/70 p-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="text-sm text-slate-700">
                 <p className="font-semibold text-slate-900">
-                  Pengurus Air Desa belum menghubungkan Google Sheet?
+                  {userRole === 'admin'
+                    ? 'Data tagihan belum dibagikan ke Pelanggan.'
+                    : 'Tagihan bulan ini belum dibagikan oleh pengurus.'}
                 </p>
                 <p className="mt-0.5 text-slate-600">
-                  Masuk ke halaman Admin untuk membuat Google Sheet, atau muat 10 pelanggan contoh selama 3 bulan untuk uji coba langsung.
+                  {userRole === 'admin'
+                    ? 'Buka Halaman Admin untuk mengisi atau membagikan data tagihan ke warga.'
+                    : 'Silakan hubungi pengurus air desa, atau lihat contoh tagihan di bawah.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -639,41 +672,20 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
                     onClick={onLoadSampleData}
                     className="inline-flex items-center justify-center gap-2 rounded-lg border border-blue-700 bg-white px-4 py-2.5 text-sm font-semibold text-blue-800 hover:bg-blue-50 whitespace-nowrap shrink-0"
                   >
-                    <span>Muat Data Ujicoba (10 Pelanggan)</span>
+                    <span>Lihat Contoh Tagihan</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={onGoToAdmin}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
-                >
-                  <FileSpreadsheet className="h-4 w-4" />
-                  <span>Buka Halaman Admin</span>
-                </button>
+                {userRole === 'admin' && (
+                  <button
+                    type="button"
+                    onClick={onGoToAdmin}
+                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
+                  >
+                    <FileSpreadsheet className="h-4 w-4" />
+                    <span>Buka Halaman Admin</span>
+                  </button>
+                )}
               </div>
-            </div>
-
-            <div className="mt-3 border-t border-blue-200/70 pt-3">
-              <button
-                type="button"
-                onClick={() => setShowPublicSheetInput((v) => !v)}
-                className="text-xs font-semibold text-blue-700 hover:underline"
-              >
-                {showPublicSheetInput
-                  ? 'Sembunyikan link Google Sheet publik'
-                  : 'Atau cek dari link Google Sheet publik'}
-              </button>
-              {showPublicSheetInput && (
-                <div className="mt-2">
-                  <input
-                    type="text"
-                    value={publicSheetInput}
-                    onChange={(e) => setPublicSheetInput(e.target.value)}
-                    placeholder="Tempel link Google Sheet publik (https://docs.google.com/spreadsheets/d/...)"
-                    className="w-full rounded-lg border border-blue-300 bg-white px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
-                  />
-                </div>
-              )}
             </div>
           </div>
         )}
@@ -690,14 +702,14 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
             <div className="flex-1">
               <p className="text-base font-semibold">Data Belum Ditemukan</p>
               <p className="mt-1 text-sm text-red-800">{errorMsg}</p>
-              {needsSheetSetup && (
+              {needsSheetSetup && userRole === 'admin' && (
                 <button
                   type="button"
                   onClick={onGoToAdmin}
                   className="mt-3 inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
                 >
                   <FileSpreadsheet className="h-4 w-4" />
-                  <span>Hubungkan Google Sheet di Halaman Admin</span>
+                  <span>Buka Halaman Admin</span>
                 </button>
               )}
             </div>
@@ -857,7 +869,7 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
             });
             const fineInfo = calculateTieredFine(
               billResult.telatBulan ?? 0,
-              DEFAULT_FINE_CONFIG
+              fineConfig
             );
             const displayDenda = billResult.denda ?? fineInfo.denda;
             const displayBiayaAdmin =

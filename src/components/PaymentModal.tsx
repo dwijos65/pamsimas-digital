@@ -419,9 +419,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             )}
 
             <p className="mt-3 text-[11px] text-slate-500">
-              {isSandboxMode
-                ? 'Menekan Konfirmasi Bayar akan langsung menandai status pelanggan menjadi Lunas di Mode Ujicoba.'
-                : 'Menekan Konfirmasi Bayar akan langsung menandai status Lunas dan menyimpannya ke Google Sheet.'}
+              Menekan Konfirmasi Bayar akan langsung menandai status pelanggan menjadi Lunas.
             </p>
 
             {/* Footer Buttons */}
