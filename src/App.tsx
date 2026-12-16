@@ -272,41 +272,27 @@ export default function App() {
             </button>
           </nav>
 
-          <div className="shrink-0">
-            {userRole === 'guest' ? (
-              <button
-                type="button"
-                onClick={() => setActiveTab('customer')}
-                className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-              >
-                Kembali Masuk
-              </button>
-            ) : userRole === 'customer' ? (
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-              >
-                Keluar Pelanggan
-              </button>
-            ) : activeTab === 'customer' ? (
-              <button
-                type="button"
-                onClick={() => setActiveTab('admin')}
-                className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-bold text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
-              >
-                Buka Admin Excel
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setActiveTab('customer')}
-                className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-bold text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
-              >
-                Halaman Pelanggan
-              </button>
-            )}
-          </div>
+          {(userRole === 'guest' || userRole === 'customer') && (
+            <div className="shrink-0">
+              {userRole === 'guest' ? (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('customer')}
+                  className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                >
+                  Kembali Masuk
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                >
+                  Keluar Pelanggan
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </header>
 

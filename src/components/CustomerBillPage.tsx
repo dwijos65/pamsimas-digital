@@ -2,22 +2,19 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
+  Download,
   Droplets,
   FileSpreadsheet,
-  Printer,
   Search,
   AlertCircle,
   ArrowLeft,
   ArrowRight,
-  MessageCircle,
   RotateCcw,
   User,
   Hash,
 } from 'lucide-react';
 import type { ComputedMeterRow, FineConfig, PaymentStatus } from '../types/meter';
 import {
-  buildCustomerWaMessage,
-  buildWaShareUrl,
   calculateTieredBill,
   calculateTieredFine,
   DEFAULT_ADMIN_FEE_CONFIG,
@@ -28,7 +25,7 @@ import {
   searchMeterCustomers,
   type SearchLookupMode,
 } from '../services/sheets';
-import { ReceiptPrintModal } from './ReceiptPrintModal';
+import { downloadThermal80mmReceiptPdf } from '../services/receiptPdf';
 
 interface BillResult {
   no: number;
@@ -91,6 +88,52 @@ function toBillResult(row: ComputedMeterRow, sourceTitle: string | null): BillRe
   };
 }
 
+function toComputedRowForReceipt(
+  bill: BillResult,
+  fineConfig: FineConfig
+): ComputedMeterRow {
+  const tier1Rate = bill.harga > 0 ? bill.harga : DEFAULT_TIER_TARIFF.tier1Price;
+  const tier1Usage = Math.min(bill.pemakaian, DEFAULT_TIER_TARIFF.tier1Limit);
+  const tier1Amount = tier1Usage * tier1Rate;
+  const tier2Usage = Math.max(0, bill.pemakaian - DEFAULT_TIER_TARIFF.tier1Limit);
+  const tier2Amount = tier2Usage * DEFAULT_TIER_TARIFF.tier2Price;
+  const biayaAdmin =
+    bill.biayaAdmin ??
+    (bill.meterAkhir !== null ? DEFAULT_ADMIN_FEE_CONFIG.monthlyAdminFee : 0);
+  const fineInfo = calculateTieredFine(bill.telatBulan ?? 0, fineConfig);
+  const denda = bill.denda ?? fineInfo.denda;
+  const tagihanAir =
+    bill.tagihanAir ?? Math.max(0, bill.tagihan - biayaAdmin - denda);
+
+  return {
+    sheetRowNumber: 0,
+    no: bill.no,
+    noMeter: bill.noMeter,
+    nama: bill.nama,
+    alamat: bill.alamat,
+    noWa: '',
+    meterAwal: bill.meterAwal,
+    meterAkhir: bill.meterAkhir,
+    harga: bill.harga,
+    telatBulan: bill.telatBulan ?? 0,
+    status: bill.status,
+    periode: bill.periode,
+    pemakaian: bill.pemakaian,
+    tier1Usage,
+    tier1Amount,
+    tier2Usage,
+    tier2Amount,
+    tagihanAir,
+    biayaAdmin,
+    denda,
+    dendaBreakdown: denda === 0 && (bill.telatBulan ?? 0) > 0 ? fineInfo.breakdownText : '',
+    tagihan: bill.tagihan,
+    hasError: false,
+    isRecorded: bill.meterAkhir !== null,
+    isDirty: false,
+  };
+}
+
 export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
   liveRows,
   liveSheetTitle,
@@ -113,7 +156,6 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
   const [needsSheetSetup, setNeedsSheetSetup] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const [publicStatus, setPublicStatus] = useState<PublicStatus | null>(null);
-  const [showReceiptModal, setShowReceiptModal] = useState(false);
   const searchBoxRef = useRef<HTMLDivElement>(null);
   const didAutoSearchRef = useRef(false);
 
@@ -372,9 +414,10 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
   };
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-12">
+    <div className="mx-auto max-w-3xl px-3 py-5 sm:px-6 sm:py-12">
       {/* Main Simple Villager Search Card */}
-      <section className="no-print rounded-2xl border border-blue-200 bg-white p-6 shadow-sm sm:p-8">
+      {!billResult && (
+        <section className="no-print rounded-2xl border border-blue-200 bg-white p-4 shadow-sm sm:p-8">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex items-start gap-4">
             <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-700 text-white">
@@ -689,7 +732,8 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
             </div>
           </div>
         )}
-      </section>
+        </section>
+      )}
 
       {/* Error / Not Found Message */}
       {errorMsg && (
@@ -790,35 +834,35 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
       {billResult && (
         <section
           aria-live="polite"
-          className="mt-6 rounded-2xl border border-blue-200 bg-white p-6 shadow-sm sm:p-8"
+          className="rounded-2xl border border-blue-200 bg-white p-4 shadow-sm sm:p-8"
         >
           {/* Header & Status */}
-          <div className="flex flex-col gap-4 border-b border-slate-200 pb-5 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex flex-col gap-3 border-b border-slate-200 pb-4 sm:flex-row sm:items-start sm:justify-between sm:gap-4 sm:pb-5">
             <div>
-              <div className="flex flex-wrap items-center gap-2 text-sm text-slate-500">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 sm:text-sm">
                 <span className="font-mono-num font-bold text-blue-800">
                   {billResult.noMeter}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>Periode: {billResult.periode || 'Bulan Berjalan'}</span>
               </div>
-              <h2 className="mt-1.5 text-2xl font-bold text-slate-900">
+              <h2 className="mt-1 text-xl font-bold text-slate-900 sm:mt-1.5 sm:text-2xl">
                 {billResult.nama || 'Pelanggan Belum Bernama'}
               </h2>
-              <p className="mt-0.5 text-base text-slate-600">
+              <p className="mt-0.5 text-sm text-slate-600 sm:text-base">
                 {billResult.alamat || 'Alamat belum diisi'}
               </p>
             </div>
 
             <div className="shrink-0">
               {billResult.status === 'Lunas' ? (
-                <div className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-bold text-emerald-800">
-                  <CheckCircle2 className="h-5 w-5 text-emerald-700" />
+                <div className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 sm:gap-2 sm:px-4 sm:py-2 sm:text-sm">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-700 sm:h-5 sm:w-5" />
                   <span>Sudah Lunas</span>
                 </div>
               ) : (
-                <div className="inline-flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-sm font-bold text-amber-900">
-                  <Clock className="h-5 w-5 text-amber-700" />
+                <div className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 sm:gap-2 sm:px-4 sm:py-2 sm:text-sm">
+                  <Clock className="h-4 w-4 text-amber-700 sm:h-5 sm:w-5" />
                   <span>Belum Lunas</span>
                 </div>
               )}
@@ -826,34 +870,42 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
           </div>
 
           {/* Step-by-Step Simple Reading Breakdown */}
-          <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-              <p className="text-sm font-medium text-slate-600">Meter Awal</p>
-              <p className="font-mono-num mt-1 text-2xl font-bold text-slate-900">
-                {formatNumber(billResult.meterAwal)} <span className="text-sm font-normal text-slate-500">m³</span>
+          <div className="mt-4 grid grid-cols-3 gap-2 sm:mt-6 sm:gap-4">
+            <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-2.5 sm:p-4">
+              <p className="truncate text-[11px] font-medium text-slate-600 sm:text-sm">
+                Meter Awal
+              </p>
+              <p className="font-mono-num mt-1 text-lg font-bold leading-tight text-slate-900 sm:text-2xl">
+                {formatNumber(billResult.meterAwal)}{' '}
+                <span className="text-[11px] font-normal text-slate-500 sm:text-sm">m³</span>
               </p>
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-              <p className="text-sm font-medium text-slate-600">Meter Akhir</p>
-              <p className="font-mono-num mt-1 text-2xl font-bold text-slate-900">
+            <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-2.5 sm:p-4">
+              <p className="truncate text-[11px] font-medium text-slate-600 sm:text-sm">
+                Meter Akhir
+              </p>
+              <p className="font-mono-num mt-1 text-lg font-bold leading-tight text-slate-900 sm:text-2xl">
                 {billResult.meterAkhir === null ? (
-                  <span className="font-sans text-base font-semibold text-amber-700">
+                  <span className="font-sans text-xs font-semibold leading-tight text-amber-700 sm:text-base">
                     Belum dicatat
                   </span>
                 ) : (
                   <>
                     {formatNumber(billResult.meterAkhir)}{' '}
-                    <span className="text-sm font-normal text-slate-500">m³</span>
+                    <span className="text-[11px] font-normal text-slate-500 sm:text-sm">m³</span>
                   </>
                 )}
               </p>
             </div>
 
-            <div className="rounded-xl border border-blue-200 bg-blue-50 p-4">
-              <p className="text-sm font-medium text-blue-900">Pemakaian Air</p>
-              <p className="font-mono-num mt-1 text-2xl font-bold text-blue-800">
-                {formatNumber(billResult.pemakaian)} <span className="text-sm font-normal text-blue-700">m³</span>
+            <div className="min-w-0 rounded-xl border border-blue-200 bg-blue-50 p-2.5 sm:p-4">
+              <p className="truncate text-[11px] font-medium text-blue-900 sm:text-sm">
+                Pemakaian Air
+              </p>
+              <p className="font-mono-num mt-1 text-lg font-bold leading-tight text-blue-800 sm:text-2xl">
+                {formatNumber(billResult.pemakaian)}{' '}
+                <span className="text-[11px] font-normal text-blue-700 sm:text-sm">m³</span>
               </p>
             </div>
           </div>
@@ -923,20 +975,6 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
                   </span>
                 </div>
 
-                {billResult.pemakaian > 0 && (
-                  <div className="mt-2 flex flex-col gap-1 border-t border-slate-200 pt-2 text-xs text-slate-600 sm:flex-row sm:items-center sm:justify-between">
-                    <span>Catatan Tarif</span>
-                    <span className="font-mono-num font-medium text-slate-800">
-                      {formatNumber(tier.tier1Usage)} m³ × {formatNumber(tier1Rate)} ={' '}
-                      {formatNumber(tier.tier1Amount)}
-                      {tier.tier2Usage > 0 &&
-                        ` dan ${formatNumber(tier.tier2Usage)} m³ × ${formatNumber(
-                          DEFAULT_TIER_TARIFF.tier2Price
-                        )} = ${formatNumber(tier.tier2Amount)}`}
-                    </span>
-                  </div>
-                )}
-
                 <div className="mt-2 flex flex-col gap-1.5 border-t border-slate-200 pt-2 sm:flex-row sm:items-center sm:justify-between">
                   <span>Biaya Admin Bulanan</span>
                   <span className="font-mono-num font-semibold text-slate-900">
@@ -1004,131 +1042,22 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <a
-                href={buildWaShareUrl(
-                  buildCustomerWaMessage({
-                    sheetRowNumber: 0,
-                    no: billResult.no,
-                    noMeter: billResult.noMeter,
-                    nama: billResult.nama,
-                    alamat: billResult.alamat,
-                    noWa: '',
-                    meterAwal: billResult.meterAwal,
-                    meterAkhir: billResult.meterAkhir,
-                    harga: billResult.harga,
-                    telatBulan: billResult.telatBulan ?? 0,
-                    status: billResult.status,
-                    periode: billResult.periode,
-                    pemakaian: billResult.pemakaian,
-                    tier1Usage: Math.min(billResult.pemakaian, DEFAULT_TIER_TARIFF.tier1Limit),
-                    tier1Amount:
-                      Math.min(billResult.pemakaian, DEFAULT_TIER_TARIFF.tier1Limit) *
-                      (billResult.harga || DEFAULT_TIER_TARIFF.tier1Price),
-                    tier2Usage: Math.max(
-                      0,
-                      billResult.pemakaian - DEFAULT_TIER_TARIFF.tier1Limit
-                    ),
-                    tier2Amount:
-                      Math.max(0, billResult.pemakaian - DEFAULT_TIER_TARIFF.tier1Limit) *
-                      DEFAULT_TIER_TARIFF.tier2Price,
-                    tagihanAir:
-                      billResult.tagihanAir ??
-                      Math.max(
-                        0,
-                        billResult.tagihan -
-                          (billResult.biayaAdmin ??
-                            (billResult.meterAkhir !== null
-                              ? DEFAULT_ADMIN_FEE_CONFIG.monthlyAdminFee
-                              : 0)) -
-                          (billResult.denda ?? 0)
-                      ),
-                    biayaAdmin:
-                      billResult.biayaAdmin ??
-                      (billResult.meterAkhir !== null
-                        ? DEFAULT_ADMIN_FEE_CONFIG.monthlyAdminFee
-                        : 0),
-                    denda: billResult.denda ?? 0,
-                    dendaBreakdown: '',
-                    tagihan: billResult.tagihan,
-                    hasError: false,
-                    isRecorded: billResult.meterAkhir !== null,
-                    isDirty: false,
-                  })
-                )}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap shrink-0"
-              >
-                <MessageCircle className="h-4 w-4" />
-                <span>Bagikan ke WA</span>
-              </a>
               <button
                 type="button"
-                onClick={() => setShowReceiptModal(true)}
-                className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap shrink-0"
+                onClick={() =>
+                  downloadThermal80mmReceiptPdf(
+                    toComputedRowForReceipt(billResult, fineConfig),
+                    billResult.sourceTitle
+                  )
+                }
+                className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
               >
-                <Printer className="h-4 w-4" />
-                <span>Cetak Struk Tagihan</span>
+                <Download className="h-4 w-4" />
+                <span>Download Struk</span>
               </button>
             </div>
           </div>
         </section>
-      )}
-
-      {billResult && (
-        <ReceiptPrintModal
-          isOpen={showReceiptModal}
-          row={{
-            sheetRowNumber: 0,
-            no: billResult.no,
-            noMeter: billResult.noMeter,
-            nama: billResult.nama,
-            alamat: billResult.alamat,
-            noWa: '',
-            meterAwal: billResult.meterAwal,
-            meterAkhir: billResult.meterAkhir,
-            harga: billResult.harga,
-            telatBulan: billResult.telatBulan ?? 0,
-            status: billResult.status,
-            periode: billResult.periode,
-            pemakaian: billResult.pemakaian,
-            tier1Usage: Math.min(billResult.pemakaian, DEFAULT_TIER_TARIFF.tier1Limit),
-            tier1Amount:
-              Math.min(billResult.pemakaian, DEFAULT_TIER_TARIFF.tier1Limit) *
-              (billResult.harga || DEFAULT_TIER_TARIFF.tier1Price),
-            tier2Usage: Math.max(
-              0,
-              billResult.pemakaian - DEFAULT_TIER_TARIFF.tier1Limit
-            ),
-            tier2Amount:
-              Math.max(0, billResult.pemakaian - DEFAULT_TIER_TARIFF.tier1Limit) *
-              DEFAULT_TIER_TARIFF.tier2Price,
-            tagihanAir:
-              billResult.tagihanAir ??
-              Math.max(
-                0,
-                billResult.tagihan -
-                  (billResult.biayaAdmin ??
-                    (billResult.meterAkhir !== null
-                      ? DEFAULT_ADMIN_FEE_CONFIG.monthlyAdminFee
-                      : 0)) -
-                  (billResult.denda ?? 0)
-              ),
-            biayaAdmin:
-              billResult.biayaAdmin ??
-              (billResult.meterAkhir !== null
-                ? DEFAULT_ADMIN_FEE_CONFIG.monthlyAdminFee
-                : 0),
-            denda: billResult.denda ?? 0,
-            dendaBreakdown: '',
-            tagihan: billResult.tagihan,
-            hasError: false,
-            isRecorded: billResult.meterAkhir !== null,
-            isDirty: false,
-          }}
-          sourceTitle={billResult.sourceTitle}
-          onClose={() => setShowReceiptModal(false)}
-        />
       )}
     </div>
   );

@@ -2,11 +2,15 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
-  ArrowRight,
   Banknote,
+  CalendarDays,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Lock,
   MessageCircle,
+  Pencil,
   Printer,
   Search,
   SkipForward,
@@ -58,12 +62,16 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
   onSelectSandboxPeriode,
   onSwitchToOffice,
 }) => {
+  const [viewStage, setViewStage] = useState<'list' | 'record'>('list');
+  const [listSearch, setListSearch] = useState('');
+  const [listLimit, setListLimit] = useState(80);
   const [filterMode, setFilterMode] = useState<FieldFilter>('all');
   const [currentMeterNo, setCurrentMeterNo] = useState<string>(() => {
     const firstUnrecorded = rows.find((r) => !r.isRecorded);
     return (firstUnrecorded || rows[0])?.noMeter || '';
   });
   const [meterInput, setMeterInput] = useState<string>('');
+  const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
@@ -87,10 +95,12 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
 
   const displayList = useMemo(() => {
     if (filterMode === 'unrecorded') {
-      return rows.filter((r) => !r.isRecorded);
+      return rows.filter(
+        (r) => !r.isRecorded || (viewStage === 'record' && r.noMeter === currentMeterNo)
+      );
     }
     return rows;
-  }, [rows, filterMode]);
+  }, [rows, filterMode, viewStage, currentMeterNo]);
 
   const currentIndex = useMemo(() => {
     if (displayList.length === 0) return -1;
@@ -112,8 +122,9 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
     }
   }, [displayList, currentMeterNo]);
 
-  // Sync input box whenever active customer or month changes
+  // Sync input box & reset edit lock whenever active customer or month changes
   useEffect(() => {
+    setIsEditing(false);
     if (!currentRow) {
       setMeterInput('');
       return;
@@ -122,6 +133,8 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
       currentRow.meterAkhir !== null ? String(currentRow.meterAkhir) : ''
     );
   }, [currentRow?.sheetRowNumber, currentRow?.noMeter, activePeriode]);
+
+  const isMeterLocked = Boolean(currentRow?.isRecorded && !isEditing);
 
   // Live preview calculation for current typed value
   const parsedInput =
@@ -210,7 +223,7 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
 
   const handleSaveAndNext = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!currentRow || isSaving) return;
+    if (!currentRow || isSaving || isMeterLocked) return;
 
     if (meterInput.trim() === '' || parsedInput === null || !Number.isFinite(parsedInput)) {
       setFeedback({
@@ -230,40 +243,21 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
       return;
     }
 
-    // Determine next customer BEFORE mutating state (important when filterMode === 'unrecorded')
-    const nextRow =
-      currentIndex + 1 < displayList.length
-        ? displayList[currentIndex + 1]
-        : filterMode === 'unrecorded' && currentIndex > 0
-        ? displayList[0]
-        : null;
-
     setIsSaving(true);
     setFeedback(null);
     try {
       await onSaveMeter(currentRow.sheetRowNumber, parsedInput);
+      setIsEditing(false);
 
       const savedLabel = currentRow.nama
         ? `${currentRow.nama} (${currentRow.noMeter})`
         : currentRow.noMeter;
       const usage = parsedInput - currentRow.meterAwal;
 
-      if (nextRow) {
-        setCurrentMeterNo(nextRow.noMeter);
-        setFeedback({
-          type: 'success',
-          text: `Tersimpan: ${savedLabel} · ${formatNumber(usage)} m³. Lanjut ke pelanggan berikutnya.`,
-        });
-      } else {
-        setFeedback({
-          type: 'success',
-          text: `Tersimpan: ${savedLabel} · ${formatNumber(usage)} m³. Sudah mencapai pelanggan terakhir.`,
-        });
-      }
-
-      window.setTimeout(() => {
-        inputRef.current?.focus();
-      }, 60);
+      setFeedback({
+        type: 'success',
+        text: `Tersimpan: ${savedLabel} · ${formatNumber(usage)} m³. Form dikunci agar aman.`,
+      });
     } catch (err) {
       const msg =
         err instanceof Error
@@ -297,24 +291,234 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
     );
   }
 
+  const listFilteredRows = useMemo(() => {
+    const q = listSearch.trim().toLowerCase();
+    return displayList.filter((r) => {
+      if (!q) return true;
+      return (
+        r.nama.toLowerCase().includes(q) ||
+        r.noMeter.toLowerCase().includes(q) ||
+        r.alamat.toLowerCase().includes(q)
+      );
+    });
+  }, [displayList, listSearch]);
+
+  if (viewStage === 'list') {
+    const visibleCards = listSearch.trim()
+      ? listFilteredRows
+      : listFilteredRows.slice(0, listLimit);
+
+    return (
+      <div className="mx-auto max-w-lg px-4 py-4 sm:py-6">
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="text-lg font-extrabold tracking-tight text-slate-900">
+            Pilih pelanggan:
+          </h1>
+          <span className="font-mono-num text-xs font-semibold text-slate-500">
+            Tercatat {recordedCount}/{rows.length}
+          </span>
+        </div>
+
+        {/* Sandbox Month Selector if in 3-month trial */}
+        {isSandboxMode && sandboxData && onSelectSandboxPeriode && sandboxData.periodes.length > 1 && (
+          <div className="relative mt-3">
+            <CalendarDays className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-blue-700" />
+            <select
+              aria-label="Pilih Bulan Catatan"
+              value={sandboxData.activePeriode}
+              onChange={(e) => {
+                onSelectSandboxPeriode(e.target.value);
+                setFeedback(null);
+              }}
+              className="h-10 w-full cursor-pointer appearance-none rounded-xl border border-blue-200 bg-blue-50/80 pl-10 pr-9 text-xs font-bold text-blue-800 shadow-2xs transition-colors hover:bg-blue-100/80 focus:border-blue-600 focus:bg-white focus:outline-none"
+            >
+              {sandboxData.periodes.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-blue-700" />
+          </div>
+        )}
+
+        {/* Search Input */}
+        <div className="relative mt-3">
+          <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={listSearch}
+            onChange={(e) => setListSearch(e.target.value)}
+            placeholder="Cari nama pelanggan..."
+            aria-label="Cari nama pelanggan"
+            className="h-12 w-full rounded-2xl border border-slate-300 bg-white pl-11 pr-10 text-sm text-slate-900 placeholder:text-slate-400 shadow-2xs focus:border-blue-600 focus:outline-none"
+          />
+          {listSearch && (
+            <button
+              type="button"
+              onClick={() => setListSearch('')}
+              aria-label="Hapus pencarian"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 hover:text-slate-700"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+
+        {/* Filter Chips */}
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <div className="inline-flex rounded-xl bg-slate-200/70 p-1 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setFilterMode('all')}
+              className={`rounded-lg px-3 py-1.5 whitespace-nowrap transition-colors ${
+                filterMode === 'all'
+                  ? 'bg-white text-blue-800 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Semua ({rows.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterMode('unrecorded')}
+              className={`rounded-lg px-3 py-1.5 whitespace-nowrap transition-colors ${
+                filterMode === 'unrecorded'
+                  ? 'bg-white text-blue-800 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Belum Dicatat ({unrecordedCount})
+            </button>
+          </div>
+
+          <span className="truncate text-xs text-slate-500">{activePeriode}</span>
+        </div>
+
+        {/* Customer Cards List */}
+        {visibleCards.length === 0 ? (
+          <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xs">
+            <p className="text-sm font-bold text-slate-900">
+              {filterMode === 'unrecorded' && !listSearch.trim()
+                ? 'Semua pelanggan sudah dicatat!'
+                : 'Pelanggan tidak ditemukan'}
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              {filterMode === 'unrecorded' && !listSearch.trim()
+                ? `Seluruh ${rows.length} pelanggan untuk periode ${activePeriode} sudah terisi.`
+                : 'Coba ketik kata kunci lain atau pilih tab Semua.'}
+            </p>
+            {(listSearch || filterMode === 'unrecorded') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setListSearch('');
+                  setFilterMode('all');
+                }}
+                className="mt-4 inline-flex items-center justify-center rounded-xl bg-blue-700 px-4 py-2 text-xs font-bold text-white hover:bg-blue-800"
+              >
+                Tampilkan Semua Pelanggan
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="mt-3 space-y-3">
+            {visibleCards.map((row) => (
+              <button
+                key={row.sheetRowNumber}
+                type="button"
+                onClick={() => {
+                  setCurrentMeterNo(row.noMeter);
+                  setFeedback(null);
+                  setShowJumpPicker(false);
+                  setViewStage('record');
+                  window.setTimeout(() => {
+                    inputRef.current?.focus();
+                  }, 80);
+                }}
+                className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-xs transition-colors hover:border-blue-400 active:bg-blue-50/40"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-base font-extrabold uppercase tracking-tight text-slate-900">
+                    {row.nama || row.noMeter}
+                  </p>
+                  <p className="mt-0.5 truncate text-xs text-slate-500">
+                    {row.alamat || row.noMeter}
+                  </p>
+                  <div className="mt-2.5">
+                    {row.isRecorded ? (
+                      <span className="inline-block rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold tracking-wide text-emerald-700">
+                        TERCATAT · {formatNumber(row.meterAkhir ?? 0)} M³
+                      </span>
+                    ) : (
+                      <span className="inline-block rounded-md border border-slate-200 bg-slate-100 px-2.5 py-1 text-[11px] font-bold tracking-wide text-slate-600">
+                        BELUM DICATAT
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <div className="text-right">
+                    <p className="text-[11px] font-medium text-slate-500">
+                      Stand lalu
+                    </p>
+                    <p className="font-mono-num text-xl font-extrabold text-slate-900">
+                      {formatNumber(row.meterAwal)}
+                    </p>
+                  </div>
+                  <ChevronRight className="h-5 w-5 text-slate-400 shrink-0" />
+                </div>
+              </button>
+            ))}
+
+            {!listSearch.trim() && listFilteredRows.length > visibleCards.length && (
+              <button
+                type="button"
+                onClick={() => setListLimit((n) => n + 100)}
+                className="w-full rounded-2xl border border-slate-300 bg-white py-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                Tampilkan Lebih Banyak ({listFilteredRows.length - visibleCards.length} lagi)
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-lg px-4 py-4 sm:py-6">
       {/* Compact Field Header & Progress */}
       <div className="rounded-2xl border border-blue-200 bg-white p-4 shadow-xs">
         <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-700">
-              <span className="truncate">Mode Lapangan</span>
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                setViewStage('list');
+                setShowJumpPicker(false);
+                setFeedback(null);
+              }}
+              className="inline-flex h-9 items-center gap-1 rounded-xl border border-slate-300 bg-slate-50 px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Daftar</span>
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-700">
+                <span className="truncate">Catat Meter</span>
+              </div>
+              <p className="truncate text-xs text-slate-500">
+                {workspaceTitle} · {activePeriode}
+              </p>
             </div>
-            <p className="truncate text-xs text-slate-500">
-              {workspaceTitle} · {activePeriode}
-            </p>
           </div>
 
           <button
             type="button"
             onClick={() => setShowJumpPicker((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-bold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
           >
             {showJumpPicker ? (
               <>
@@ -331,25 +535,25 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
         </div>
 
         {/* Sandbox Month Selector if in 3-month trial */}
-        {isSandboxMode && sandboxData && onSelectSandboxPeriode && (
-          <div className="mt-3 flex flex-wrap gap-1 rounded-lg bg-slate-100 p-1">
-            {sandboxData.periodes.map((p, idx) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => {
-                  onSelectSandboxPeriode(p);
-                  setFeedback(null);
-                }}
-                className={`flex-1 rounded-md px-2 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                  sandboxData.activePeriode === p
-                    ? 'bg-blue-700 text-white shadow-xs'
-                    : 'text-slate-700 hover:bg-white'
-                }`}
-              >
-                Bln {idx + 1}: {p.split(' ')[0]}
-              </button>
-            ))}
+        {isSandboxMode && sandboxData && onSelectSandboxPeriode && sandboxData.periodes.length > 1 && (
+          <div className="relative mt-3">
+            <CalendarDays className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-blue-700" />
+            <select
+              aria-label="Pilih Bulan Catatan"
+              value={sandboxData.activePeriode}
+              onChange={(e) => {
+                onSelectSandboxPeriode(e.target.value);
+                setFeedback(null);
+              }}
+              className="h-9 w-full cursor-pointer appearance-none rounded-lg border border-blue-200 bg-blue-50/80 pl-9 pr-8 text-xs font-bold text-blue-800 shadow-2xs transition-colors hover:bg-blue-100/80 focus:border-blue-600 focus:bg-white focus:outline-none"
+            >
+              {sandboxData.periodes.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-blue-700" />
           </div>
         )}
 
@@ -548,12 +752,20 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
 
             {/* Huge Meter Akhir Input */}
             <div className="mt-4">
-              <label
-                htmlFor="field-meter-akhir"
-                className="block text-sm font-bold text-slate-800"
-              >
-                Input Meter Akhir (m³)
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="field-meter-akhir"
+                  className="block text-sm font-bold text-slate-800"
+                >
+                  Input Meter Akhir (m³)
+                </label>
+                {isMeterLocked && (
+                  <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700">
+                    <Lock className="h-3.5 w-3.5 shrink-0" />
+                    <span>Terkunci</span>
+                  </span>
+                )}
+              </div>
               <input
                 ref={inputRef}
                 id="field-meter-akhir"
@@ -561,6 +773,7 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
                 inputMode="numeric"
                 min={0}
                 step="any"
+                disabled={isMeterLocked}
                 value={meterInput}
                 onChange={(e) => {
                   setMeterInput(e.target.value);
@@ -569,7 +782,9 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
                 placeholder="0"
                 autoComplete="off"
                 className={`font-mono-num mt-2 h-20 w-full rounded-2xl border-2 px-4 text-center text-4xl font-extrabold tracking-tight focus:outline-none ${
-                  isInvalidNegative || isSmallerThanStart
+                  isMeterLocked
+                    ? 'cursor-not-allowed border-slate-300 bg-slate-100 text-slate-700'
+                    : isInvalidNegative || isSmallerThanStart
                     ? 'border-red-400 bg-red-50 text-red-800 focus:border-red-600'
                     : 'border-blue-400 bg-blue-50/40 text-slate-900 focus:border-blue-700 focus:bg-white'
                 }`}
@@ -622,24 +837,62 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
               </div>
             </div>
 
-            {/* Huge Save & Advance Button */}
-            <button
-              type="submit"
-              disabled={isSaving || isInvalidNegative || isSmallerThanStart}
-              className="mt-5 flex h-16 w-full items-center justify-center gap-2.5 rounded-2xl bg-blue-700 px-6 text-lg font-extrabold text-white shadow-sm transition-colors hover:bg-blue-800 active:bg-blue-900 disabled:opacity-50"
-            >
-              <CheckCircle2 className="h-6 w-6 shrink-0" />
-              <span>
-                {isSaving
-                  ? 'Menyimpan...'
-                  : currentIndex + 1 < displayList.length
-                  ? 'Simpan & Lanjut'
-                  : 'Simpan Meteran'}
-              </span>
-              {!isSaving && currentIndex + 1 < displayList.length && (
-                <ArrowRight className="h-5 w-5 shrink-0" />
-              )}
-            </button>
+            {/* Save Button + Edit Button Below When Locked */}
+            {isMeterLocked ? (
+              <div className="mt-5 space-y-2.5">
+                <button
+                  type="button"
+                  disabled
+                  className="flex h-14 w-full cursor-not-allowed items-center justify-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-6 text-base font-extrabold text-emerald-800"
+                >
+                  <CheckCircle2 className="h-5 w-5 shrink-0" />
+                  <span>Tersimpan · Form Terkunci</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsEditing(true);
+                    setFeedback(null);
+                    window.setTimeout(() => {
+                      inputRef.current?.focus();
+                      inputRef.current?.select();
+                    }, 50);
+                  }}
+                  className="flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-blue-600 bg-blue-50 px-5 text-sm font-bold text-blue-800 transition-colors hover:bg-blue-100"
+                >
+                  <Pencil className="h-4 w-4 shrink-0" />
+                  <span>Edit Angka Meteran</span>
+                </button>
+              </div>
+            ) : (
+              <div className="mt-5 space-y-2.5">
+                <button
+                  type="submit"
+                  disabled={isSaving || isInvalidNegative || isSmallerThanStart}
+                  className="flex h-16 w-full items-center justify-center gap-2.5 rounded-2xl bg-blue-700 px-6 text-lg font-extrabold text-white shadow-sm transition-colors hover:bg-blue-800 active:bg-blue-900 disabled:opacity-50"
+                >
+                  <CheckCircle2 className="h-6 w-6 shrink-0" />
+                  <span>{isSaving ? 'Menyimpan...' : 'Simpan Meteran'}</span>
+                </button>
+                {currentRow.isRecorded && isEditing && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsEditing(false);
+                      setMeterInput(
+                        currentRow.meterAkhir !== null
+                          ? String(currentRow.meterAkhir)
+                          : ''
+                      );
+                      setFeedback(null);
+                    }}
+                    className="flex h-11 w-full items-center justify-center rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Batal Edit
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* Prev / Skip Secondary Controls */}
             <div className="mt-3 grid grid-cols-2 gap-3">

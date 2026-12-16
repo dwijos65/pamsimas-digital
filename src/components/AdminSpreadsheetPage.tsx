@@ -7,6 +7,7 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Copy,
   Download,
@@ -954,29 +955,26 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                 {workbook.title}
               </h1>
               {workbook.periodes.length > 0 && (
-                <div
-                  role="group"
-                  aria-label="Pilih Bulan"
-                  className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-blue-200 bg-blue-50/70 p-1"
-                >
-                  {workbook.periodes.map((periodeName, idx) => (
-                    <button
-                      key={periodeName}
-                      type="button"
-                      onClick={() =>
-                        onUpdateWorkbook((prev) =>
-                          prev ? { ...prev, activePeriode: periodeName } : prev
-                        )
-                      }
-                      className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
-                        workbook.activePeriode === periodeName
-                          ? 'bg-blue-700 text-white shadow-xs'
-                          : 'text-blue-800 hover:bg-blue-100'
-                      }`}
-                    >
-                      Bulan {idx + 1}: {periodeName}
-                    </button>
-                  ))}
+                <div className="relative inline-flex items-center">
+                  <CalendarDays className="pointer-events-none absolute left-3 h-4 w-4 text-blue-700" />
+                  <select
+                    aria-label="Pilih Bulan Catatan"
+                    value={workbook.activePeriode}
+                    onChange={(e) => {
+                      const nextPeriode = e.target.value;
+                      onUpdateWorkbook((prev) =>
+                        prev ? { ...prev, activePeriode: nextPeriode } : prev
+                      );
+                    }}
+                    className="h-9 cursor-pointer appearance-none rounded-lg border border-blue-200 bg-blue-50/80 pl-9 pr-8 text-xs font-bold text-blue-800 shadow-2xs transition-colors hover:bg-blue-100/80 focus:border-blue-600 focus:bg-white focus:outline-none sm:text-sm"
+                  >
+                    {workbook.periodes.map((periodeName) => (
+                      <option key={periodeName} value={periodeName}>
+                        {periodeName}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-2.5 h-4 w-4 text-blue-700" />
                 </div>
               )}
             </div>
@@ -2224,12 +2222,12 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label="Edit Data Pelanggan"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 backdrop-blur-xs sm:p-4"
           >
-            <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
-              <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 sm:px-6 sm:py-4">
                 <div>
-                  <h2 className="text-lg font-bold text-slate-900">
+                  <h2 className="text-base font-bold text-slate-900 sm:text-lg">
                     Edit Pelanggan &amp; Meteran
                   </h2>
                   <p className="text-xs text-slate-500">
@@ -2262,203 +2260,205 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                   });
                   setEditingDraft(null);
                 }}
-                className="mt-4 space-y-3"
+                className="flex min-h-0 flex-1 flex-col"
               >
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Nomor ID
-                    </label>
-                    <input
-                      type="text"
-                      value={editingDraft.noMeter}
-                      onChange={(e) =>
-                        setEditingDraft({ ...editingDraft, noMeter: e.target.value })
-                      }
-                      className="font-mono-num mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Nama Pelanggan
-                    </label>
-                    <input
-                      type="text"
-                      value={editingDraft.nama}
-                      onChange={(e) =>
-                        setEditingDraft({ ...editingDraft, nama: e.target.value })
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Nomor WA / HP
-                    </label>
-                    <input
-                      type="text"
-                      value={editingDraft.noWa}
-                      placeholder="08..."
-                      onChange={(e) =>
-                        setEditingDraft({ ...editingDraft, noWa: e.target.value })
-                      }
-                      className="font-mono-num mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Alamat / RT-RW
-                    </label>
-                    <input
-                      type="text"
-                      value={editingDraft.alamat}
-                      onChange={(e) =>
-                        setEditingDraft({ ...editingDraft, alamat: e.target.value })
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Meter Awal (m³)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={editingDraft.meterAwal}
-                      onChange={(e) =>
-                        setEditingDraft({
-                          ...editingDraft,
-                          meterAwal: Math.max(0, Number(e.target.value) || 0),
-                        })
-                      }
-                      className="font-mono-num mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Meter Akhir (m³)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={editingDraft.meterAkhir === null ? '' : editingDraft.meterAkhir}
-                      placeholder="Belum"
-                      onChange={(e) => {
-                        const nextMeter =
-                          e.target.value === ''
-                            ? null
-                            : Math.max(0, Number(e.target.value));
-                        setEditingDraft({
-                          ...editingDraft,
-                          meterAkhir: nextMeter,
-                          status:
-                            nextMeter === null ? 'Belum Lunas' : editingDraft.status,
-                        });
-                      }}
-                      className="font-mono-num mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-blue-900 focus:border-blue-600 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Telat (Bulan)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={editingDraft.telatBulan}
-                      onChange={(e) =>
-                        setEditingDraft({
-                          ...editingDraft,
-                          telatBulan: Math.max(0, Math.floor(Number(e.target.value) || 0)),
-                        })
-                      }
-                      className="font-mono-num mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <span className="block text-xs font-semibold text-slate-700">
-                      Status Pembayaran
-                    </span>
-                    <div
-                      className={`mt-1 flex h-[38px] items-center gap-1.5 rounded-lg border px-3 text-sm font-bold ${
-                        editingDraft.status === 'Lunas'
-                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                          : 'border-amber-200 bg-amber-50 text-amber-800'
-                      }`}
-                    >
-                      {editingDraft.status === 'Lunas' ? (
-                        <>
-                          <CheckCircle2 className="h-4 w-4 shrink-0" />
-                          <span>Lunas</span>
-                        </>
-                      ) : (
-                        <>
-                          <Clock className="h-4 w-4 shrink-0" />
-                          <span>Belum Lunas (otomatis)</span>
-                        </>
-                      )}
+                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3.5 sm:px-6 sm:py-4">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Nomor ID
+                      </label>
+                      <input
+                        type="text"
+                        value={editingDraft.noMeter}
+                        onChange={(e) =>
+                          setEditingDraft({ ...editingDraft, noMeter: e.target.value })
+                        }
+                        className="font-mono-num mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Nama Pelanggan
+                      </label>
+                      <input
+                        type="text"
+                        value={editingDraft.nama}
+                        onChange={(e) =>
+                          setEditingDraft({ ...editingDraft, nama: e.target.value })
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                      />
                     </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Periode
-                    </label>
-                    <input
-                      type="text"
-                      value={editingDraft.periode}
-                      onChange={(e) =>
-                        setEditingDraft({ ...editingDraft, periode: e.target.value })
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                    />
-                  </div>
-                </div>
 
-                {/* Live Calculation Summary */}
-                <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3.5 text-xs text-slate-700">
-                  <div className="flex items-center justify-between">
-                    <span>Pemakaian Air</span>
-                    <span className="font-mono-num font-bold text-slate-900">
-                      {preview.hasError
-                        ? 'Meter Akhir lebih kecil dari Meter Awal'
-                        : preview.isRecorded
-                        ? `${formatNumber(preview.pemakaian)} m³`
-                        : 'Belum dicatat'}
-                    </span>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Nomor WA / HP
+                      </label>
+                      <input
+                        type="text"
+                        value={editingDraft.noWa}
+                        placeholder="08..."
+                        onChange={(e) =>
+                          setEditingDraft({ ...editingDraft, noWa: e.target.value })
+                        }
+                        className="font-mono-num mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Alamat / RT-RW
+                      </label>
+                      <input
+                        type="text"
+                        value={editingDraft.alamat}
+                        onChange={(e) =>
+                          setEditingDraft({ ...editingDraft, alamat: e.target.value })
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                      />
+                    </div>
                   </div>
-                  {editingDraft.telatBulan > 0 && (
-                    <div className="mt-1.5 flex items-center justify-between border-t border-blue-200 pt-1.5">
-                      <span>Denda ({preview.dendaBreakdown})</span>
-                      <span className="font-mono-num font-semibold text-slate-900">
-                        {formatRupiah(preview.denda)}
+
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Meter Awal (m³)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={editingDraft.meterAwal}
+                        onChange={(e) =>
+                          setEditingDraft({
+                            ...editingDraft,
+                            meterAwal: Math.max(0, Number(e.target.value) || 0),
+                          })
+                        }
+                        className="font-mono-num mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Meter Akhir (m³)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={editingDraft.meterAkhir === null ? '' : editingDraft.meterAkhir}
+                        placeholder="Belum"
+                        onChange={(e) => {
+                          const nextMeter =
+                            e.target.value === ''
+                              ? null
+                              : Math.max(0, Number(e.target.value));
+                          setEditingDraft({
+                            ...editingDraft,
+                            meterAkhir: nextMeter,
+                            status:
+                              nextMeter === null ? 'Belum Lunas' : editingDraft.status,
+                          });
+                        }}
+                        className="font-mono-num mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-blue-900 focus:border-blue-600 focus:outline-none"
+                      />
+                    </div>
+                    <div className="col-span-2 sm:col-span-1">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Telat (Bulan)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={editingDraft.telatBulan}
+                        onChange={(e) =>
+                          setEditingDraft({
+                            ...editingDraft,
+                            telatBulan: Math.max(0, Math.floor(Number(e.target.value) || 0)),
+                          })
+                        }
+                        className="font-mono-num mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <span className="block text-xs font-semibold text-slate-700">
+                        Status Pembayaran
+                      </span>
+                      <div
+                        className={`mt-1 flex h-[38px] items-center gap-1.5 rounded-lg border px-3 text-sm font-bold ${
+                          editingDraft.status === 'Lunas'
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                            : 'border-amber-200 bg-amber-50 text-amber-800'
+                        }`}
+                      >
+                        {editingDraft.status === 'Lunas' ? (
+                          <>
+                            <CheckCircle2 className="h-4 w-4 shrink-0" />
+                            <span>Lunas</span>
+                          </>
+                        ) : (
+                          <>
+                            <Clock className="h-4 w-4 shrink-0" />
+                            <span>Belum Lunas (otomatis)</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Periode
+                      </label>
+                      <input
+                        type="text"
+                        value={editingDraft.periode}
+                        onChange={(e) =>
+                          setEditingDraft({ ...editingDraft, periode: e.target.value })
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Live Calculation Summary */}
+                  <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3.5 text-xs text-slate-700">
+                    <div className="flex items-center justify-between">
+                      <span>Pemakaian Air</span>
+                      <span className="font-mono-num font-bold text-slate-900">
+                        {preview.hasError
+                          ? 'Meter Akhir lebih kecil dari Meter Awal'
+                          : preview.isRecorded
+                          ? `${formatNumber(preview.pemakaian)} m³`
+                          : 'Belum dicatat'}
                       </span>
                     </div>
-                  )}
-                  <div className="mt-1.5 flex items-center justify-between border-t border-blue-200 pt-1.5 text-sm">
-                    <span className="font-semibold text-blue-900">Total Bayar</span>
-                    <span className="font-mono-num font-extrabold text-blue-800">
-                      {preview.hasError ? '—' : formatRupiah(preview.tagihan)}
-                    </span>
+                    {editingDraft.telatBulan > 0 && (
+                      <div className="mt-1.5 flex items-center justify-between border-t border-blue-200 pt-1.5">
+                        <span>Denda ({preview.dendaBreakdown})</span>
+                        <span className="font-mono-num font-semibold text-slate-900">
+                          {formatRupiah(preview.denda)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="mt-1.5 flex items-center justify-between border-t border-blue-200 pt-1.5 text-sm">
+                      <span className="font-semibold text-blue-900">Total Bayar</span>
+                      <span className="font-mono-num font-extrabold text-blue-800">
+                        {preview.hasError ? '—' : formatRupiah(preview.tagihan)}
+                      </span>
+                    </div>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-end gap-2 pt-2">
+                <div className="flex shrink-0 items-center justify-end gap-2 border-t border-slate-100 bg-slate-50 px-4 py-3 sm:px-6">
                   <button
                     type="button"
                     onClick={() => setEditingDraft(null)}
                     className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
                   >
-                    Batal
+                    Kembali
                   </button>
                   <button
                     type="submit"

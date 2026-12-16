@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import {
   AlertCircle,
   Droplets,
+  Eye,
+  EyeOff,
   KeyRound,
   Mail,
   Search,
@@ -35,7 +37,7 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
 
   const [adminEmail, setAdminEmail] = useState('');
   const [adminPasscode, setAdminPasscode] = useState('');
-  const [adminPasscodeConfirm, setAdminPasscodeConfirm] = useState('');
+  const [showPasscode, setShowPasscode] = useState(false);
   const [adminPasscodeError, setAdminPasscodeError] = useState<string | null>(null);
   const [isPasscodeLoading, setIsPasscodeLoading] = useState(false);
 
@@ -76,10 +78,6 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
         setAdminPasscodeError('Passcode minimal 6 karakter.');
         return;
       }
-      if (adminPasscodeConfirm && adminPasscodeConfirm.trim() !== trimmedPass) {
-        setAdminPasscodeError('Konfirmasi passcode tidak cocok.');
-        return;
-      }
     }
 
     setIsPasscodeLoading(true);
@@ -90,7 +88,6 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
         await onAdminPasscodeLogin(trimmedEmail, trimmedPass);
       }
       setAdminPasscode('');
-      setAdminPasscodeConfirm('');
     } catch (err) {
       setAdminPasscodeError(
         err instanceof Error ? err.message : 'Email atau passcode Admin salah.'
@@ -223,7 +220,7 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                 <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   id="portal-admin-passcode"
-                  type="password"
+                  type={showPasscode ? 'text' : 'password'}
                   aria-label="Passcode Admin"
                   value={adminPasscode}
                   onChange={(e) => setAdminPasscode(e.target.value)}
@@ -238,23 +235,21 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                       : 'current-password'
                   }
                   required
-                  className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
+                  className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPasscode((v) => !v)}
+                  aria-label={showPasscode ? 'Sembunyikan passcode' : 'Lihat passcode'}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 hover:text-slate-700"
+                >
+                  {showPasscode ? (
+                    <EyeOff className="h-4 w-4" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
+                </button>
               </div>
-
-              {authConfig?.canClaimAdminPasscode && (
-                <input
-                  id="portal-admin-passcode-confirm"
-                  type="password"
-                  aria-label="Ulangi Passcode Admin"
-                  value={adminPasscodeConfirm}
-                  onChange={(e) => setAdminPasscodeConfirm(e.target.value)}
-                  placeholder="Ulangi Passcode"
-                  autoComplete="new-password"
-                  required
-                  className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
-                />
-              )}
 
               {(adminPasscodeError || roleError) && (
                 <p role="alert" className="text-xs font-medium text-red-700">
