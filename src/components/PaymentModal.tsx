@@ -65,8 +65,40 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
     cashInput.trim() === '' ? null : Math.max(0, Number(cashInput.trim()));
   const validCash =
     parsedCash !== null && Number.isFinite(parsedCash) ? parsedCash : null;
+  const formattedCashDisplay =
+    cashInput === '' || validCash === null ? '' : formatNumber(validCash);
   const changeAmount = validCash !== null ? validCash - totalBill : null;
   const isEnoughCash = validCash !== null && validCash >= totalBill;
+
+  const handleCashChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value;
+    const selectionStart = e.target.selectionStart ?? raw.length;
+    const digitsBeforeCaret = raw.slice(0, selectionStart).replace(/\D/g, '').length;
+    const digitsOnly = raw.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+
+    setCashInput(digitsOnly);
+    if (errorMsg) setErrorMsg(null);
+
+    if (digitsOnly !== '') {
+      const nextFormatted = formatNumber(Number(digitsOnly));
+      window.requestAnimationFrame(() => {
+        const el = cashInputRef.current;
+        if (!el) return;
+        let digitsSeen = 0;
+        let newCaretPos = nextFormatted.length;
+        for (let i = 0; i < nextFormatted.length; i++) {
+          if (digitsSeen >= digitsBeforeCaret) {
+            newCaretPos = i;
+            break;
+          }
+          if (/\d/.test(nextFormatted[i])) {
+            digitsSeen++;
+          }
+        }
+        el.setSelectionRange(newCaretPos, newCaretPos);
+      });
+    }
+  };
 
   const handleConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -282,21 +314,24 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             >
               Uang Dibayar Pelanggan (Rp)
             </label>
-            <input
-              ref={cashInputRef}
-              id="payment-cash-input"
-              type="number"
-              inputMode="numeric"
-              min={0}
-              step="any"
-              value={cashInput}
-              onChange={(e) => {
-                setCashInput(e.target.value);
-                if (errorMsg) setErrorMsg(null);
-              }}
-              placeholder={`Contoh: ${totalBill > 0 ? Math.ceil(totalBill / 10000) * 10000 || 50000 : 50000}`}
-              className="font-mono-num mt-1.5 h-14 w-full rounded-xl border-2 border-slate-300 bg-slate-50 px-4 text-right text-2xl font-extrabold text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none"
-            />
+            <div className="relative mt-1.5">
+              <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-lg font-bold text-slate-400">
+                Rp
+              </span>
+              <input
+                ref={cashInputRef}
+                id="payment-cash-input"
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                value={formattedCashDisplay}
+                onChange={handleCashChange}
+                placeholder={`Contoh: ${formatNumber(
+                  totalBill > 0 ? Math.ceil(totalBill / 10000) * 10000 || 50000 : 50000
+                )}`}
+                className="font-mono-num h-14 w-full rounded-xl border-2 border-slate-300 bg-slate-50 pl-12 pr-4 text-right text-2xl font-extrabold text-slate-900 placeholder:text-base placeholder:font-normal focus:border-emerald-600 focus:bg-white focus:outline-none"
+              />
+            </div>
 
             {/* Quick Cash Buttons */}
             <div className="mt-2.5 flex flex-wrap gap-1.5">

@@ -111,10 +111,14 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const searchBoxRef = useRef<HTMLDivElement>(null);
 
-  // Check if URL has ?sheetId=... or ?meter=... or ?q=...
+  // Check if URL has ?sheetId=...&sheetName=... or ?meter=... or ?q=...
   const [urlSheetId] = useState<string>(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get('sheetId') || '';
+  });
+  const [urlSheetName] = useState<string>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('sheetName') || '';
   });
 
   useEffect(() => {
@@ -185,6 +189,9 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
         });
         if (extractedId) {
           params.set('sheetId', extractedId);
+          if (urlSheetName) {
+            params.set('sheetName', urlSheetName);
+          }
         }
         const res = await fetch(`/api/public-bills/lookup?${params.toString()}`, {
           signal: controller.signal,
@@ -221,6 +228,7 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
     liveSheetTitle,
     publicStatus?.configured,
     urlSheetId,
+    urlSheetName,
     publicSheetInput,
   ]);
 
@@ -294,6 +302,9 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
       });
       if (extractedId) {
         params.set('sheetId', extractedId);
+        if (urlSheetName) {
+          params.set('sheetName', urlSheetName);
+        }
       }
 
       const res = await fetch(`/api/public-bills/lookup?${params.toString()}`);

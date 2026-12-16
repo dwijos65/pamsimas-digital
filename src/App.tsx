@@ -3,7 +3,15 @@ import type { User } from 'firebase/auth';
 import { BookOpen, Calculator, Droplets, FileSpreadsheet, Search } from 'lucide-react';
 import { AdminSpreadsheetPage } from './components/AdminSpreadsheetPage';
 import { CustomerBillPage } from './components/CustomerBillPage';
-import { clearCachedToken, googleSignIn, initAuth, logout } from './services/auth';
+import {
+  clearCachedToken,
+  diagnoseAuthError,
+  googleSignIn,
+  googleSignInRedirect,
+  initAuth,
+  logout,
+  type AuthErrorDiagnosis,
+} from './services/auth';
 import {
   computeMeterRow,
   DEFAULT_ADMIN_FEE_CONFIG,
@@ -33,7 +41,7 @@ export default function App() {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
-  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<AuthErrorDiagnosis | null>(null);
 
   // Live Google Sheet rows shared with Customer lookup when Admin is active
   const [liveRows, setLiveRows] = useState<ComputedMeterRow[] | null>(null);
@@ -70,6 +78,7 @@ export default function App() {
         setUser(signedInUser);
         setToken(accessToken);
         setNeedsAuth(false);
+        setAuthNotice(null);
         setIsCheckingAuth(false);
       },
       () => {
@@ -77,6 +86,10 @@ export default function App() {
         setToken(null);
         setNeedsAuth(true);
         setIsCheckingAuth(false);
+      },
+      (err) => {
+        console.error('Redirect login failed:', err);
+        setAuthNotice(diagnoseAuthError(err));
       }
     );
     return unsubscribe;
@@ -116,10 +129,20 @@ export default function App() {
       setActiveTab('admin');
     } catch (err) {
       console.error('Login failed:', err);
-      setAuthNotice(
-        'Proses masuk Google dibatalkan atau pop-up diblokir. Izinkan pop-up browser lalu coba lagi.'
-      );
+      setAuthNotice(diagnoseAuthError(err));
     } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
+  const handleLoginRedirect = async () => {
+    setIsLoggingIn(true);
+    setAuthNotice(null);
+    try {
+      await googleSignInRedirect();
+    } catch (err) {
+      console.error('Redirect login initiation failed:', err);
+      setAuthNotice(diagnoseAuthError(err));
       setIsLoggingIn(false);
     }
   };
@@ -277,6 +300,7 @@ export default function App() {
             onExitSandbox={handleExitSandbox}
             onGoToCustomer={() => setActiveTab('customer')}
             onSignIn={handleLogin}
+            onSignInRedirect={handleLoginRedirect}
             onSignOut={handleLogout}
             onTokenExpired={handleTokenExpired}
             onLiveRowsChange={handleLiveRowsChange}

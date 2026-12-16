@@ -6,12 +6,15 @@ import {
   ArrowDownUp,
   Banknote,
   CalendarClock,
+  Check,
   CheckCircle2,
+  Copy,
   ExternalLink,
   FileSpreadsheet,
   FlaskConical,
   FolderOpen,
   Globe,
+  Link2,
   LogOut,
   MessageCircle,
   Plus,
@@ -19,6 +22,7 @@ import {
   RefreshCw,
   Save,
   Search,
+  ShieldAlert,
   Trash2,
 } from 'lucide-react';
 import type {
@@ -49,6 +53,13 @@ import {
   saveRowsToGoogleSheet,
   SheetsApiError,
 } from '../services/sheets';
+import {
+  FIREBASE_CONSOLE_AUTH_URL,
+  FIREBASE_PROJECT_ID,
+  getCurrentHostname,
+  isExternalHostingDomain,
+  type AuthErrorDiagnosis,
+} from '../services/auth';
 import { ConfirmModal } from './ConfirmModal';
 import { FieldModePage } from './FieldModePage';
 import { GoogleSignInButton } from './GoogleSignInButton';
@@ -73,7 +84,7 @@ interface AdminSpreadsheetPageProps {
   user: User | null;
   accessToken: string | null;
   isLoggingIn: boolean;
-  authNotice: string | null;
+  authNotice: AuthErrorDiagnosis | null;
   sandboxData: SandboxDataset | null;
   viewMode?: 'office' | 'field';
   onSwitchToOffice?: () => void;
@@ -82,6 +93,7 @@ interface AdminSpreadsheetPageProps {
   onExitSandbox: () => void;
   onGoToCustomer: () => void;
   onSignIn: () => Promise<void>;
+  onSignInRedirect?: () => Promise<void>;
   onSignOut: () => Promise<void>;
   onTokenExpired: () => void;
   onLiveRowsChange: (rows: ComputedMeterRow[] | null, title: string | null) => void;
@@ -104,6 +116,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   onExitSandbox,
   onGoToCustomer,
   onSignIn,
+  onSignInRedirect,
   onSignOut,
   onTokenExpired,
   onLiveRowsChange,
@@ -124,6 +137,20 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   }>({ isOpen: false, mode: 'report', customerRow: null });
   const [receiptRow, setReceiptRow] = useState<ComputedMeterRow | null>(null);
   const [paymentRow, setPaymentRow] = useState<ComputedMeterRow | null>(null);
+  const [copiedTextKey, setCopiedTextKey] = useState<'domain' | 'sheetUrl' | null>(null);
+  const [publishedShareUrl, setPublishedShareUrl] = useState<string | null>(null);
+
+  const handleCopyText = async (value: string, key: 'domain' | 'sheetUrl') => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedTextKey(key);
+      window.setTimeout(() => {
+        setCopiedTextKey((prev) => (prev === key ? null : prev));
+      }, 2200);
+    } catch {
+      // Clipboard API unavailable
+    }
+  };
 
   // Setup inputs
   const [newSheetTitle, setNewSheetTitle] = useState('TTM Air Desa - Pencatat Meteran');
@@ -777,6 +804,15 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
           throw new Error(data.error || 'Gagal mempublikasikan data tagihan.');
         }
 
+        const shareParams = new URLSearchParams({
+          page: 'pelanggan',
+          sheetId: metadata.spreadsheetId,
+        });
+        if (activeSheetName) {
+          shareParams.set('sheetName', activeSheetName);
+        }
+        setPublishedShareUrl(`${window.location.origin}/?${shareParams.toString()}`);
+
         setStatusBanner({
           type: 'success',
           text: `Data ${computedRows.length} pelanggan berhasil dipublikasikan ke halaman Cek Tagihan Pelanggan.`,
@@ -1138,10 +1174,81 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
           {authNotice && (
             <div
               role="alert"
-              className="mt-5 flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-900"
+              className={`mt-5 rounded-xl border p-4 text-sm ${
+                authNotice.needsAuthorizedDomain
+                  ? 'border-red-200 bg-red-50 text-red-950'
+                  : 'border-amber-200 bg-amber-50 text-amber-950'
+              }`}
             >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-              <span>{authNotice}</span>
+              <div className="flex items-start gap-2.5">
+                {authNotice.needsAuthorizedDomain ? (
+                  <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-red-700" />
+                ) : (
+                  <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+                )}
+                <div className="flex-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-bold">{authNotice.title}</p>
+                    <span className="rounded bg-white/80 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
+                      {authNotice.code}
+                    </span>
+                  </div>
+                  <p className="mt-1 leading-relaxed">{authNotice.message}</p>
+
+                  {authNotice.needsAuthorizedDomain && (
+                    <div className="mt-3 rounded-lg border border-red-200 bg-white p-3.5 text-xs text-slate-800">
+                      <p className="font-bold text-slate-900">
+                        Cara Mengaktifkan Login Google di Vercel / Domain Ini:
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
+                        <span className="text-slate-500">Domain saat ini:</span>
+                        <code className="font-mono font-bold text-blue-800">
+                          {authNotice.currentHostname}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText(authNotice.currentHostname, 'domain')}
+                          className="ml-auto inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          {copiedTextKey === 'domain' ? (
+                            <>
+                              <Check className="h-3 w-3 text-emerald-600" />
+                              <span>Tersalin!</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              <span>Salin Domain</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      <ol className="mt-2.5 list-decimal space-y-1 pl-4 text-slate-700">
+                        <li>
+                          Buka{' '}
+                          <a
+                            href={authNotice.firebaseConsoleAuthUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-bold text-blue-700 underline"
+                          >
+                            <span>Firebase Authentication → Settings</span>
+                            <ExternalLink className="h-3 w-3" />
+                          </a>{' '}
+                          (Project: <code className="font-mono">{authNotice.firebaseProjectId}</code>).
+                        </li>
+                        <li>
+                          Pilih bagian <strong>Authorized domains</strong> lalu klik{' '}
+                          <strong>Add domain</strong>.
+                        </li>
+                        <li>
+                          Tempel <code className="font-mono font-semibold">{authNotice.currentHostname}</code>, klik <strong>Add</strong>, lalu klik ulang tombol Sign in with Google di bawah.
+                        </li>
+                      </ol>
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           )}
 
@@ -1152,13 +1259,39 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
             </div>
           )}
 
-          <div className="mt-6 flex flex-wrap items-center gap-4">
+          <div className="mt-6 flex flex-wrap items-center gap-3">
             <GoogleSignInButton
               onClick={onSignIn}
               isLoading={isLoggingIn}
               label="Sign in with Google"
             />
+            {onSignInRedirect && (authNotice?.canTryRedirect || isExternalHostingDomain()) && (
+              <button
+                type="button"
+                onClick={onSignInRedirect}
+                disabled={isLoggingIn}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                <Globe className="h-4 w-4 text-blue-700" />
+                <span>Login Mode Redirect (Layar Penuh)</span>
+              </button>
+            )}
           </div>
+
+          {!authNotice?.needsAuthorizedDomain && isExternalHostingDomain() && (
+            <p className="mt-3 text-xs text-slate-500">
+              Hosting eksternal (<code className="font-mono">{getCurrentHostname()}</code>): pastikan domain ini sudah ditambahkan di{' '}
+              <a
+                href={FIREBASE_CONSOLE_AUTH_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-blue-700 hover:underline"
+              >
+                Authorized domains Firebase ({FIREBASE_PROJECT_ID})
+              </a>
+              . Jika pop-up diblokir di HP/browser, gunakan <strong>Login Mode Redirect</strong>.
+            </p>
+          )}
 
           {/* Explicit Trial / Sandbox Option */}
           <div className="mt-6 rounded-xl border border-blue-200 bg-blue-50/70 p-4">
@@ -1822,6 +1955,42 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
           >
             Tutup
           </button>
+        </div>
+      )}
+
+      {publishedShareUrl && metadata && (
+        <div className="mt-3 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-slate-700">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2">
+              <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-blue-700" />
+              <div>
+                <p className="font-bold text-slate-900">
+                  Link Cek Tagihan Warga (Stabil untuk Vercel & Share ke Grup WA):
+                </p>
+                <p className="mt-0.5 text-slate-600">
+                  Agar link ini tetap aktif di Vercel tanpa harus klik Publikasikan ulang, ubah akses Google Sheet menjadi{' '}
+                  <strong>&ldquo;Siapa saja yang memiliki link dapat melihat&rdquo;</strong>.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleCopyText(publishedShareUrl, 'sheetUrl')}
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-blue-700 bg-white px-3.5 py-2 text-xs font-bold text-blue-800 hover:bg-blue-50 whitespace-nowrap shrink-0"
+            >
+              {copiedTextKey === 'sheetUrl' ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  <span>Link Tersalin!</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>Salin Link Cek Tagihan</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
       )}
 
