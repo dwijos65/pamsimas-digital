@@ -1545,12 +1545,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
 
       {/* Customer Data List / Table */}
       <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs text-slate-600">
-          <span>
-            {tableViewMode === 'simple'
-              ? '1 kartu per pelanggan · Klik Edit untuk ubah data & meteran'
-              : 'Mode Tabel Lengkap · Tekan Enter atau ↓ untuk pindah ke baris bawah'}
-          </span>
+        <div className="flex flex-wrap items-center justify-end gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs text-slate-600">
           <div className="flex items-center gap-3">
             <label className="flex items-center gap-1.5">
               <span>Tampilkan:</span>

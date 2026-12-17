@@ -213,7 +213,7 @@ export default function App() {
             }}
             className="text-base sm:text-lg font-extrabold tracking-tight text-blue-800 whitespace-nowrap shrink-0"
           >
-            TTM Air Desa
+            PAMSIMAS Digital
           </a>
 
           <nav className="flex items-center gap-3 sm:gap-6 text-xs sm:text-sm font-semibold text-slate-600">
@@ -419,7 +419,7 @@ export default function App() {
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-4 text-xs text-slate-500 sm:px-6">
           <div className="flex items-center gap-2">
             <Droplets className="h-4 w-4 text-blue-700" />
-            <span>TTM Air Desa · Pencatat Meteran &amp; Tagihan Air</span>
+            <span>PAMSIMAS Digital - Pencatat Meteran &amp; Tagihan Air</span>
           </div>
           <span>Kelola tagihan air warga dengan mudah</span>
         </div>
