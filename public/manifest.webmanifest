@@ -1,7 +1,7 @@
 {
   "name": "PAMSIMAS Digital",
-  "short_name": "PAMSIMAS",
-  "description": "Aplikasi pencatat meteran air desa TTM untuk 400 pelanggan dengan halaman admin model Excel dan cek tagihan pelanggan.",
+  "short_name": "PAMSIMAS Digital",
+  "description": "Aplikasi pencatat meteran air PAMSIMAS untuk 400 pelanggan dengan halaman admin model Excel dan cek tagihan pelanggan.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#ffffff",
