@@ -1,4 +1,4 @@
-import { signAppSessionToken } from '../../lib/authServer.ts';
+import { buildSetSessionCookie, signAppSessionToken } from '../../lib/authServer.ts';
 import { parseJsonBody } from '../../lib/publicBills.ts';
 
 interface CustomerLoginBody {
@@ -18,6 +18,8 @@ export default async function handler(req: any, res: any) {
     sub: customerName || 'Pelanggan',
     name: customerName || 'Pelanggan',
   });
+
+  res.setHeader('Set-Cookie', buildSetSessionCookie(sessionToken, req));
 
   return res.status(200).json({
     ok: true,

@@ -1,4 +1,7 @@
-import { verifyAdminRequest } from '../../lib/authServer.ts';
+import {
+  extractSessionTokenFromRequest,
+  verifyAdminRequest,
+} from '../../lib/authServer.ts';
 import {
   parseJsonBody,
   sanitizePublicSnapshot,
@@ -11,7 +14,7 @@ export default async function handler(req: any, res: any) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const appSession = String(req.headers?.['x-app-session'] || '').trim();
+  const appSession = extractSessionTokenFromRequest(req);
   const adminCheck = await verifyAdminRequest('', appSession);
   if (!adminCheck.authorized) {
     return res.status(403).json({

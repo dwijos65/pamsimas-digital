@@ -1,5 +1,28 @@
-// Keep session tokens strictly in memory (never in localStorage/sessionStorage)
-let cachedAppSessionToken: string | null = null;
+const SESSION_STORAGE_KEY = 'ttm_app_session_v1';
+
+function readStoredSessionToken(): string | null {
+  try {
+    const val = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+    return val ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredSessionToken(token: string | null) {
+  try {
+    if (token) {
+      window.sessionStorage.setItem(SESSION_STORAGE_KEY, token);
+    } else {
+      window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+let cachedAppSessionToken: string | null =
+  typeof window !== 'undefined' ? readStoredSessionToken() : null;
 
 export type UserRole = 'guest' | 'customer' | 'admin';
 
@@ -8,12 +31,19 @@ export interface AuthConfigStatus {
   adminPasscodeConfigured: boolean;
   canClaimAdminPasscode: boolean;
   allowedAdminHint: string;
+  isEphemeralServerless?: boolean;
 }
 
 export interface AdminAccountSummary {
   email: string;
   source: 'env' | 'app';
   createdAt?: string;
+}
+
+export interface RestoredSession {
+  role: 'customer' | 'admin';
+  email: string | null;
+  customerName: string;
 }
 
 export const fetchAuthConfig = async (): Promise<AuthConfigStatus> => {
@@ -24,12 +54,40 @@ export const fetchAuthConfig = async (): Promise<AuthConfigStatus> => {
   return (await res.json()) as AuthConfigStatus;
 };
 
+export const restoreAuthSession = async (): Promise<RestoredSession | null> => {
+  const token = cachedAppSessionToken || readStoredSessionToken();
+  const headers: Record<string, string> = {};
+  if (token) {
+    headers['X-App-Session'] = token;
+  }
+  const res = await fetch('/api/auth/session', {
+    headers,
+    credentials: 'same-origin',
+  });
+  if (!res.ok) {
+    return null;
+  }
+  const data = await res.json().catch(() => null);
+  if (!data?.authenticated || (data.role !== 'admin' && data.role !== 'customer')) {
+    setAppSessionToken(null);
+    return null;
+  }
+  const restoredToken = String(data.sessionToken || token || '').trim() || null;
+  setAppSessionToken(restoredToken);
+  return {
+    role: data.role,
+    email: data.email ? String(data.email) : null,
+    customerName: String(data.customerName || ''),
+  };
+};
+
 export const loginAsCustomer = async (
   customerName?: string
 ): Promise<{ sessionToken: string; customerName: string }> => {
   const res = await fetch('/api/auth/customer-login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
     body: JSON.stringify({
       customerName: customerName?.trim() || '',
     }),
@@ -38,7 +96,7 @@ export const loginAsCustomer = async (
   if (!res.ok || !data?.sessionToken) {
     throw new Error(data?.error || 'Gagal masuk sebagai Pelanggan.');
   }
-  cachedAppSessionToken = data.sessionToken;
+  setAppSessionToken(data.sessionToken);
   return {
     sessionToken: data.sessionToken,
     customerName: String(data.customerName || ''),
@@ -52,13 +110,14 @@ export const loginAdminWithPasscode = async (
   const res = await fetch('/api/auth/admin-login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
     body: JSON.stringify({ email: email.trim(), passcode }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data?.sessionToken) {
     throw new Error(data?.error || 'Email atau passcode Admin salah.');
   }
-  cachedAppSessionToken = data.sessionToken;
+  setAppSessionToken(data.sessionToken);
   return {
     sessionToken: data.sessionToken,
     email: String(data.email || email.trim()),
@@ -73,13 +132,14 @@ export const claimAdminPasscode = async (
   const res = await fetch('/api/auth/admin-claim', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
     body: JSON.stringify({ email: email.trim(), passcode }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data?.sessionToken) {
     throw new Error(data?.error || 'Gagal membuat Email & Passcode Admin.');
   }
-  cachedAppSessionToken = data.sessionToken;
+  setAppSessionToken(data.sessionToken);
   return {
     sessionToken: data.sessionToken,
     email: String(data.email || email.trim()),
@@ -91,8 +151,9 @@ function buildAdminAuthHeaders(): Record<string, string> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
-  if (cachedAppSessionToken) {
-    headers['X-App-Session'] = cachedAppSessionToken;
+  const token = cachedAppSessionToken || readStoredSessionToken();
+  if (token) {
+    headers['X-App-Session'] = token;
   }
   return headers;
 }
@@ -100,6 +161,7 @@ function buildAdminAuthHeaders(): Record<string, string> {
 export const fetchAdminAccounts = async (): Promise<AdminAccountSummary[]> => {
   const res = await fetch('/api/auth/admin-accounts', {
     headers: buildAdminAuthHeaders(),
+    credentials: 'same-origin',
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -115,6 +177,7 @@ export const saveAdminAccount = async (
   const res = await fetch('/api/auth/admin-accounts', {
     method: 'POST',
     headers: buildAdminAuthHeaders(),
+    credentials: 'same-origin',
     body: JSON.stringify({ email: email.trim(), passcode }),
   });
   const data = await res.json().catch(() => ({}));
@@ -130,6 +193,7 @@ export const deleteAdminAccount = async (
   const res = await fetch('/api/auth/admin-accounts', {
     method: 'DELETE',
     headers: buildAdminAuthHeaders(),
+    credentials: 'same-origin',
     body: JSON.stringify({ email: email.trim() }),
   });
   const data = await res.json().catch(() => ({}));
@@ -140,13 +204,22 @@ export const deleteAdminAccount = async (
 };
 
 export const getAppSessionToken = (): string | null => {
-  return cachedAppSessionToken;
+  return cachedAppSessionToken || readStoredSessionToken();
 };
 
 export const setAppSessionToken = (token: string | null) => {
   cachedAppSessionToken = token;
+  writeStoredSessionToken(token);
 };
 
 export const logout = async () => {
-  cachedAppSessionToken = null;
+  setAppSessionToken(null);
+  try {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+    });
+  } catch {
+    // ignore network error on logout
+  }
 };

@@ -42,9 +42,45 @@ const ADMIN_CRED_FILE = path.join(CRED_DIR, 'ttm-admin-cred.json');
 
 let memoryStore: StoredAdminCredentialStore | null = null;
 
+function stripWrappingQuotes(value: string): string {
+  const trimmed = value.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function getEnvAdminPasscode(): string {
+  return stripWrappingQuotes(String(process.env.ADMIN_PASSCODE || ''));
+}
+
+function getEnvAdminEmails(): string[] {
+  const raw = stripWrappingQuotes(String(process.env.ADMIN_EMAILS || ''));
+  if (!raw) return [DEFAULT_INITIAL_ADMIN_EMAIL];
+  const parsed = raw
+    .split(/[,;\s]+/)
+    .map((e) => stripWrappingQuotes(e).toLowerCase())
+    .filter((e) => e.includes('@'));
+  return parsed.length > 0 ? parsed : [DEFAULT_INITIAL_ADMIN_EMAIL];
+}
+
 function getSessionSecret(): string {
-  const envSecret = String(process.env.AUTH_SESSION_SECRET || '').trim();
-  return envSecret || FALLBACK_SESSION_SECRET;
+  const envSecret = stripWrappingQuotes(String(process.env.AUTH_SESSION_SECRET || ''));
+  if (envSecret) return envSecret;
+  const envPass = getEnvAdminPasscode();
+  if (envPass) {
+    const scope = String(
+      process.env.VERCEL_PROJECT_ID || process.env.VERCEL_URL || 'ttm-air-desa'
+    );
+    return crypto
+      .createHash('sha256')
+      .update(`${envPass}:${getEnvAdminEmails().join(',')}:${scope}`)
+      .digest('hex');
+  }
+  return FALLBACK_SESSION_SECRET;
 }
 
 export function normalizeEmail(email?: string | null): string {
@@ -56,23 +92,12 @@ export function isValidEmail(email: string): boolean {
 }
 
 export function getAllowedAdminEmails(): string[] {
-  const raw = String(process.env.ADMIN_EMAILS || '').trim();
-  const baseEmails = raw
-    ? raw
-        .split(',')
-        .map((e) => e.trim().toLowerCase())
-        .filter((e) => e.includes('@'))
-    : [DEFAULT_INITIAL_ADMIN_EMAIL];
+  const baseEmails = getEnvAdminEmails();
 
   const store = loadAdminStore();
   const storeEmails = store.accounts.map((a) => normalizeEmail(a.email)).filter(Boolean);
 
-  return Array.from(
-    new Set([
-      ...(baseEmails.length > 0 ? baseEmails : [DEFAULT_INITIAL_ADMIN_EMAIL]),
-      ...storeEmails,
-    ])
-  );
+  return Array.from(new Set([...baseEmails, ...storeEmails]));
 }
 
 export function isAuthorizedAdminEmail(email?: string | null): boolean {
@@ -140,8 +165,9 @@ export function getAuthConfigStatus(): {
   adminPasscodeConfigured: boolean;
   canClaimAdminPasscode: boolean;
   allowedAdminHint: string;
+  isEphemeralServerless: boolean;
 } {
-  const envAdminPasscode = String(process.env.ADMIN_PASSCODE || '').trim();
+  const envAdminPasscode = getEnvAdminPasscode();
   const store = loadAdminStore();
   const hasStoredAccount = store.accounts.length > 0;
   const emails = getAllowedAdminEmails();
@@ -157,6 +183,7 @@ export function getAuthConfigStatus(): {
     adminPasscodeConfigured: Boolean(envAdminPasscode || hasStoredAccount),
     canClaimAdminPasscode: !envAdminPasscode && !hasStoredAccount,
     allowedAdminHint: maskedEmails.join(', '),
+    isEphemeralServerless: Boolean(process.env.VERCEL && !envAdminPasscode),
   };
 }
 
@@ -164,7 +191,7 @@ export function claimInitialAdminAccount(
   rawEmail: string,
   passcode: string
 ): { ok: true; email: string } | { ok: false; error: string } {
-  const envAdminPasscode = String(process.env.ADMIN_PASSCODE || '').trim();
+  const envAdminPasscode = getEnvAdminPasscode();
   if (envAdminPasscode) {
     return {
       ok: false,
@@ -226,7 +253,20 @@ export function verifyAdminEmailAndPasscode(
     return { ok: false, error: 'Masukkan passcode Admin terlebih dahulu.' };
   }
 
-  // 1. Check app-stored admin accounts
+  // 1. Check optional environment-configured ADMIN_PASSCODE against allowed admin emails first
+  const envAdminPasscode = getEnvAdminPasscode();
+  if (envAdminPasscode) {
+    const envEmails = getEnvAdminEmails();
+
+    if (
+      envEmails.includes(email) &&
+      timingSafeEqualString(trimmedPass, envAdminPasscode)
+    ) {
+      return { ok: true, email };
+    }
+  }
+
+  // 2. Check app-stored admin accounts
   const store = loadAdminStore();
   const matchedAccount = store.accounts.find(
     (a) => normalizeEmail(a.email) === email
@@ -234,29 +274,6 @@ export function verifyAdminEmailAndPasscode(
   if (matchedAccount) {
     const candidateHash = hashPasswordScrypt(trimmedPass, matchedAccount.salt);
     if (timingSafeEqualString(candidateHash, matchedAccount.hash)) {
-      return { ok: true, email };
-    }
-    return {
-      ok: false,
-      error: 'Email atau passcode Admin salah.',
-    };
-  }
-
-  // 2. Check optional environment-configured ADMIN_PASSCODE against allowed admin emails
-  const envAdminPasscode = String(process.env.ADMIN_PASSCODE || '').trim();
-  if (envAdminPasscode) {
-    const rawEnvEmails = String(process.env.ADMIN_EMAILS || '').trim();
-    const envEmails = rawEnvEmails
-      ? rawEnvEmails
-          .split(',')
-          .map((e) => e.trim().toLowerCase())
-          .filter((e) => e.includes('@'))
-      : [DEFAULT_INITIAL_ADMIN_EMAIL];
-
-    if (
-      envEmails.includes(email) &&
-      timingSafeEqualString(trimmedPass, envAdminPasscode)
-    ) {
       return { ok: true, email };
     }
   }
@@ -269,13 +286,7 @@ export function verifyAdminEmailAndPasscode(
 
 export function listPublicAdminAccounts(): PublicAdminAccountSummary[] {
   const store = loadAdminStore();
-  const envRaw = String(process.env.ADMIN_EMAILS || '').trim();
-  const envEmails = envRaw
-    ? envRaw
-        .split(',')
-        .map((e) => e.trim().toLowerCase())
-        .filter((e) => e.includes('@'))
-    : [DEFAULT_INITIAL_ADMIN_EMAIL];
+  const envEmails = getEnvAdminEmails();
 
   const seen = new Set<string>();
   const result: PublicAdminAccountSummary[] = [];
@@ -419,4 +430,77 @@ export async function verifyAdminRequest(
     reason: 'Sesi Admin sudah berakhir. Silakan masuk ulang dengan Email & Passcode.',
   };
 }
+
+export const APP_SESSION_COOKIE_NAME = 'ttm_app_session';
+
+export function parseCookieHeader(cookieHeader?: string | string[]): Record<string, string> {
+  const raw = Array.isArray(cookieHeader) ? cookieHeader.join('; ') : cookieHeader || '';
+  const result: Record<string, string> = {};
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (!key) continue;
+    try {
+      result[key] = decodeURIComponent(val);
+    } catch {
+      result[key] = val;
+    }
+  }
+  return result;
+}
+
+export function extractSessionTokenFromRequest(req: {
+  headers?: Record<string, string | string[] | undefined>;
+}): string {
+  const headerVal = req.headers?.['x-app-session'];
+  const fromHeader = Array.isArray(headerVal) ? headerVal[0] || '' : headerVal || '';
+  if (fromHeader.trim()) return fromHeader.trim();
+  const cookies = parseCookieHeader(req.headers?.cookie);
+  return String(cookies[APP_SESSION_COOKIE_NAME] || '').trim();
+}
+
+function isSecureRequest(req: {
+  headers?: Record<string, string | string[] | undefined>;
+  secure?: boolean;
+}): boolean {
+  if (req.secure || process.env.VERCEL) return true;
+  const proto = req.headers?.['x-forwarded-proto'];
+  const protoStr = Array.isArray(proto) ? proto[0] || '' : proto || '';
+  return protoStr.split(',')[0].trim().toLowerCase() === 'https';
+}
+
+export function buildSetSessionCookie(
+  token: string,
+  req: { headers?: Record<string, string | string[] | undefined>; secure?: boolean }
+): string {
+  const secure = isSecureRequest(req);
+  const parts = [
+    `${APP_SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'Max-Age=43200',
+    secure ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (secure) parts.push('Secure');
+  return parts.join('; ');
+}
+
+export function buildClearSessionCookie(req: {
+  headers?: Record<string, string | string[] | undefined>;
+  secure?: boolean;
+}): string {
+  const secure = isSecureRequest(req);
+  const parts = [
+    `${APP_SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'Max-Age=0',
+    secure ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (secure) parts.push('Secure');
+  return parts.join('; ');
+}
+
 

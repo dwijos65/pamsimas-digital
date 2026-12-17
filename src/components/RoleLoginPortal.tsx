@@ -200,6 +200,12 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                   Buat Email &amp; Passcode baru (min. 6 karakter).
                 </p>
               )}
+              {authConfig?.isEphemeralServerless && (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-900">
+                  Atur <span className="font-semibold">ADMIN_EMAILS</span> &amp;{' '}
+                  <span className="font-semibold">ADMIN_PASSCODE</span> di Vercel Environment Variables agar login tidak ter-reset.
+                </p>
+              )}
               {!authConfig?.canClaimAdminPasscode && authConfig?.allowedAdminHint && (
                 <p className="text-xs text-slate-500">
                   Email terdaftar:{' '}

@@ -1,4 +1,5 @@
 import {
+  buildSetSessionCookie,
   getAuthConfigStatus,
   signAppSessionToken,
   verifyAdminEmailAndPasscode,
@@ -39,6 +40,8 @@ export default async function handler(req: any, res: any) {
     sub: result.email,
     name: result.email,
   });
+
+  res.setHeader('Set-Cookie', buildSetSessionCookie(sessionToken, req));
 
   return res.status(200).json({
     ok: true,

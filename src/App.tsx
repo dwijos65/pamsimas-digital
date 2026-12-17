@@ -9,6 +9,7 @@ import {
   loginAdminWithPasscode,
   loginAsCustomer,
   logout,
+  restoreAuthSession,
   type AuthConfigStatus,
   type UserRole,
 } from './services/auth';
@@ -25,6 +26,7 @@ import type { MeterRecord, SandboxDataset } from './types/meter';
 type ActiveTab = 'customer' | 'field' | 'admin' | 'guide';
 
 const WORKBOOK_STORAGE_KEY = 'ttm_admin_workbook_v1';
+const ACTIVE_TAB_STORAGE_KEY = 'ttm_active_tab_v1';
 
 function loadSavedWorkbook(): SandboxDataset | null {
   try {
@@ -54,11 +56,20 @@ export default function App() {
     if (params.get('page') === 'lapangan') {
       return 'field';
     }
+    try {
+      const saved = window.sessionStorage.getItem(ACTIVE_TAB_STORAGE_KEY);
+      if (saved === 'admin' || saved === 'field' || saved === 'customer' || saved === 'guide') {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
     return 'customer';
   });
 
   // Role & Authentication State (guest | customer | admin)
   const [userRole, setUserRole] = useState<UserRole>('guest');
+  const [isRestoringSession, setIsRestoringSession] = useState(true);
   const [customerLoginName, setCustomerLoginName] = useState('');
   const [adminEmail, setAdminEmail] = useState<string | null>(null);
   const [authConfig, setAuthConfig] = useState<AuthConfigStatus | null>(null);
@@ -110,6 +121,46 @@ export default function App() {
   useEffect(() => {
     refreshAuthConfig();
   }, [refreshAuthConfig]);
+
+  useEffect(() => {
+    let cancelled = false;
+    restoreAuthSession()
+      .then((restored) => {
+        if (cancelled || !restored) return;
+        if (restored.role === 'admin') {
+          setAdminEmail(restored.email);
+          setUserRole('admin');
+          setActiveTab((prev) => (prev === 'customer' ? 'admin' : prev));
+        } else if (restored.role === 'customer') {
+          setCustomerLoginName(restored.customerName);
+          setUserRole('customer');
+          setActiveTab('customer');
+        }
+      })
+      .catch(() => {
+        // ignore restore error and show login portal
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsRestoringSession(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      if (userRole === 'guest') {
+        window.sessionStorage.removeItem(ACTIVE_TAB_STORAGE_KEY);
+      } else {
+        window.sessionStorage.setItem(ACTIVE_TAB_STORAGE_KEY, activeTab);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [userRole, activeTab]);
 
   // Prevent non-admins from staying on admin or field routes
   useEffect(() => {
@@ -185,6 +236,14 @@ export default function App() {
   const handleResetWorkbook = useCallback(() => {
     setWorkbook(null);
   }, []);
+
+  if (isRestoringSession && userRole === 'guest' && activeTab !== 'guide') {
+    return (
+      <div className="flex min-h-[100dvh] items-center justify-center bg-slate-100 text-sm font-medium text-slate-500">
+        Memuat sesi...
+      </div>
+    );
+  }
 
   if (userRole === 'guest' && activeTab !== 'guide') {
     return (

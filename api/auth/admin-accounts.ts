@@ -1,4 +1,5 @@
 import {
+  extractSessionTokenFromRequest,
   listPublicAdminAccounts,
   removeAdminAccount,
   upsertAdminAccount,
@@ -12,7 +13,7 @@ interface AdminAccountBody {
 }
 
 export default async function handler(req: any, res: any) {
-  const appSession = String(req.headers?.['x-app-session'] || '').trim();
+  const appSession = extractSessionTokenFromRequest(req);
 
   const authCheck = await verifyAdminRequest('', appSession);
   if (!authCheck.authorized) {

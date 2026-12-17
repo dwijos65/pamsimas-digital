@@ -2,7 +2,10 @@ import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import {
+  buildClearSessionCookie,
+  buildSetSessionCookie,
   claimInitialAdminAccount,
+  extractSessionTokenFromRequest,
   getAuthConfigStatus,
   listPublicAdminAccounts,
   removeAdminAccount,
@@ -10,6 +13,7 @@ import {
   upsertAdminAccount,
   verifyAdminEmailAndPasscode,
   verifyAdminRequest,
+  verifyAppSessionToken,
 } from './lib/authServer.ts';
 import {
   fetchPublicGoogleSheetGviz,
@@ -35,6 +39,31 @@ async function startServer() {
     return res.json(getAuthConfigStatus());
   });
 
+  app.get('/api/auth/session', (req, res) => {
+    const token = extractSessionTokenFromRequest(req);
+    const session = verifyAppSessionToken(token);
+    if (!session) {
+      return res.json({ authenticated: false });
+    }
+    return res.json({
+      authenticated: true,
+      role: session.role,
+      email: session.role === 'admin' ? session.sub : null,
+      customerName:
+        session.role === 'customer'
+          ? session.sub === 'Pelanggan'
+            ? ''
+            : session.sub
+          : '',
+      sessionToken: token,
+    });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    res.setHeader('Set-Cookie', buildClearSessionCookie(req));
+    return res.json({ ok: true });
+  });
+
   app.post('/api/auth/customer-login', (req, res) => {
     const customerName = String(req.body?.customerName || '').trim().slice(0, 80);
 
@@ -43,6 +72,8 @@ async function startServer() {
       sub: customerName || 'Pelanggan',
       name: customerName || 'Pelanggan',
     });
+
+    res.setHeader('Set-Cookie', buildSetSessionCookie(sessionToken, req));
 
     return res.json({
       ok: true,
@@ -76,6 +107,8 @@ async function startServer() {
       name: result.email,
     });
 
+    res.setHeader('Set-Cookie', buildSetSessionCookie(sessionToken, req));
+
     return res.json({
       ok: true,
       role: 'admin',
@@ -100,6 +133,8 @@ async function startServer() {
       name: result.email,
     });
 
+    res.setHeader('Set-Cookie', buildSetSessionCookie(sessionToken, req));
+
     return res.json({
       ok: true,
       role: 'admin',
@@ -110,7 +145,7 @@ async function startServer() {
   });
 
   app.get('/api/auth/admin-accounts', async (req, res) => {
-    const appSession = String(req.headers['x-app-session'] || '').trim();
+    const appSession = extractSessionTokenFromRequest(req);
     const authCheck = await verifyAdminRequest('', appSession);
     if (!authCheck.authorized) {
       return res.status(403).json({ error: authCheck.reason || 'Akses Admin ditolak.' });
@@ -119,7 +154,7 @@ async function startServer() {
   });
 
   app.post('/api/auth/admin-accounts', async (req, res) => {
-    const appSession = String(req.headers['x-app-session'] || '').trim();
+    const appSession = extractSessionTokenFromRequest(req);
     const authCheck = await verifyAdminRequest('', appSession);
     if (!authCheck.authorized) {
       return res.status(403).json({ error: authCheck.reason || 'Akses Admin ditolak.' });
@@ -135,7 +170,7 @@ async function startServer() {
   });
 
   app.delete('/api/auth/admin-accounts', async (req, res) => {
-    const appSession = String(req.headers['x-app-session'] || '').trim();
+    const appSession = extractSessionTokenFromRequest(req);
     const authCheck = await verifyAdminRequest('', appSession);
     if (!authCheck.authorized) {
       return res.status(403).json({ error: authCheck.reason || 'Akses Admin ditolak.' });
@@ -249,7 +284,7 @@ async function startServer() {
   });
 
   app.post('/api/public-bills/sync', async (req, res) => {
-    const appSession = String(req.headers['x-app-session'] || '').trim();
+    const appSession = extractSessionTokenFromRequest(req);
     const adminCheck = await verifyAdminRequest('', appSession);
     if (!adminCheck.authorized) {
       return res.status(403).json({
@@ -279,7 +314,7 @@ async function startServer() {
   });
 
   app.delete('/api/public-bills', async (req, res) => {
-    const appSession = String(req.headers['x-app-session'] || '').trim();
+    const appSession = extractSessionTokenFromRequest(req);
     const adminCheck = await verifyAdminRequest('', appSession);
     if (!adminCheck.authorized) {
       return res.status(403).json({

@@ -1,4 +1,7 @@
-import { verifyAdminRequest } from '../../lib/authServer.ts';
+import {
+  extractSessionTokenFromRequest,
+  verifyAdminRequest,
+} from '../../lib/authServer.ts';
 import {
   loadSnapshotFromStore,
   saveSnapshotToStore,
@@ -9,7 +12,7 @@ export default async function handler(req: any, res: any) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const appSession = String(req.headers?.['x-app-session'] || '').trim();
+  const appSession = extractSessionTokenFromRequest(req);
   const current = loadSnapshotFromStore();
   if (!current) {
     return res.status(200).json({ ok: true });
