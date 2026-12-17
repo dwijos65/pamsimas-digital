@@ -2,8 +2,10 @@ const SESSION_STORAGE_KEY = 'ttm_app_session_v1';
 
 function readStoredSessionToken(): string | null {
   try {
-    const val = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
-    return val ? val.trim() : null;
+    const fromLocal = window.localStorage.getItem(SESSION_STORAGE_KEY);
+    if (fromLocal && fromLocal.trim()) return fromLocal.trim();
+    const fromSession = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+    return fromSession ? fromSession.trim() : null;
   } catch {
     return null;
   }
@@ -12,8 +14,10 @@ function readStoredSessionToken(): string | null {
 function writeStoredSessionToken(token: string | null) {
   try {
     if (token) {
+      window.localStorage.setItem(SESSION_STORAGE_KEY, token);
       window.sessionStorage.setItem(SESSION_STORAGE_KEY, token);
     } else {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
       window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
     }
   } catch {
@@ -47,7 +51,10 @@ export interface RestoredSession {
 }
 
 export const fetchAuthConfig = async (): Promise<AuthConfigStatus> => {
-  const res = await fetch('/api/auth/config');
+  const res = await fetch('/api/auth/config', {
+    cache: 'no-store',
+    credentials: 'same-origin',
+  });
   if (!res.ok) {
     throw new Error('Gagal memuat pengaturan masuk.');
   }
@@ -62,6 +69,7 @@ export const restoreAuthSession = async (): Promise<RestoredSession | null> => {
   }
   const res = await fetch('/api/auth/session', {
     headers,
+    cache: 'no-store',
     credentials: 'same-origin',
   });
   if (!res.ok) {

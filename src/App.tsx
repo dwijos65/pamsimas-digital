@@ -57,7 +57,9 @@ export default function App() {
       return 'field';
     }
     try {
-      const saved = window.sessionStorage.getItem(ACTIVE_TAB_STORAGE_KEY);
+      const saved =
+        window.localStorage.getItem(ACTIVE_TAB_STORAGE_KEY) ||
+        window.sessionStorage.getItem(ACTIVE_TAB_STORAGE_KEY);
       if (saved === 'admin' || saved === 'field' || saved === 'customer' || saved === 'guide') {
         return saved;
       }
@@ -151,16 +153,19 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (isRestoringSession) return;
     try {
       if (userRole === 'guest') {
+        window.localStorage.removeItem(ACTIVE_TAB_STORAGE_KEY);
         window.sessionStorage.removeItem(ACTIVE_TAB_STORAGE_KEY);
       } else {
+        window.localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, activeTab);
         window.sessionStorage.setItem(ACTIVE_TAB_STORAGE_KEY, activeTab);
       }
     } catch {
       // ignore storage errors
     }
-  }, [userRole, activeTab]);
+  }, [isRestoringSession, userRole, activeTab]);
 
   // Prevent non-admins from staying on admin or field routes
   useEffect(() => {

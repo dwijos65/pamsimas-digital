@@ -34,7 +34,6 @@ export interface PublicAdminAccountSummary {
 }
 
 const DEFAULT_INITIAL_ADMIN_EMAIL = 'dwijos65@gmail.com';
-const FALLBACK_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
 
 const isVercelRuntime = Boolean(process.env.VERCEL);
 const CRED_DIR = isVercelRuntime ? '/tmp' : path.resolve(process.cwd(), '.data');
@@ -71,16 +70,16 @@ function getSessionSecret(): string {
   const envSecret = stripWrappingQuotes(String(process.env.AUTH_SESSION_SECRET || ''));
   if (envSecret) return envSecret;
   const envPass = getEnvAdminPasscode();
-  if (envPass) {
-    const scope = String(
-      process.env.VERCEL_PROJECT_ID || process.env.VERCEL_URL || 'ttm-air-desa'
-    );
-    return crypto
-      .createHash('sha256')
-      .update(`${envPass}:${getEnvAdminEmails().join(',')}:${scope}`)
-      .digest('hex');
-  }
-  return FALLBACK_SESSION_SECRET;
+  const scope = String(
+    process.env.VERCEL_PROJECT_ID ||
+      process.env.VERCEL_GIT_REPO_ID ||
+      process.env.VERCEL_URL ||
+      'ttm-air-desa-pamsimas'
+  );
+  return crypto
+    .createHash('sha256')
+    .update(`${envPass || 'ttm-default-session-key'}:${getEnvAdminEmails().join(',')}:${scope}`)
+    .digest('hex');
 }
 
 export function normalizeEmail(email?: string | null): string {
