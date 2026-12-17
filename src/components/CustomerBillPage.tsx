@@ -3,7 +3,6 @@ import {
   CheckCircle2,
   Clock,
   Download,
-  Droplets,
   FileSpreadsheet,
   Search,
   AlertCircle,
@@ -417,10 +416,12 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
       {!billResult && (
         <section className="no-print rounded-2xl border border-blue-200 bg-white p-4 shadow-sm sm:p-8">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex items-start gap-4">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-700 text-white">
-              <Droplets className="h-6 w-6" />
-            </div>
+          <div className="flex items-center gap-4">
+            <img
+              src="/assets/aistudio/IMG-20261217-WA6330_687e64de.jpg"
+              alt="Ikon PAMSIMAS Digital"
+              className="h-12 w-12 shrink-0 rounded-xl object-cover object-top"
+            />
             <div>
               <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
                 Cek Tagihan Air

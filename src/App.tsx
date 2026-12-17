@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookOpen, Calculator, Droplets, FileSpreadsheet, Search } from 'lucide-react';
+import { BookOpen, Calculator, FileSpreadsheet, Search } from 'lucide-react';
 import { AdminSpreadsheetPage } from './components/AdminSpreadsheetPage';
 import { CustomerBillPage } from './components/CustomerBillPage';
 import { RoleLoginPortal } from './components/RoleLoginPortal';
@@ -275,9 +275,14 @@ export default function App() {
               e.preventDefault();
               setActiveTab('customer');
             }}
-            className="text-base sm:text-lg font-extrabold tracking-tight text-blue-800 whitespace-nowrap shrink-0"
+            className="flex items-center gap-2.5 text-base sm:text-lg font-extrabold tracking-tight text-blue-800 whitespace-nowrap shrink-0"
           >
-            PAMSIMAS Digital
+            <img
+              src="/assets/aistudio/IMG-20261217-WA6330_687e64de.jpg"
+              alt="Ikon PAMSIMAS Digital"
+              className="h-8 w-8 shrink-0 rounded-lg object-cover object-top"
+            />
+            <span>PAMSIMAS Digital</span>
           </a>
 
           <nav className="flex items-center gap-3 sm:gap-6 text-xs sm:text-sm font-semibold text-slate-600">
@@ -457,7 +462,11 @@ export default function App() {
       <footer className="no-print border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-4 text-xs text-slate-500 sm:px-6">
           <div className="flex items-center gap-2">
-            <Droplets className="h-4 w-4 text-blue-700" />
+            <img
+              src="/assets/aistudio/IMG-20261217-WA6330_687e64de.jpg"
+              alt="Ikon PAMSIMAS Digital"
+              className="h-5 w-5 shrink-0 rounded object-cover object-top"
+            />
             <span>PAMSIMAS Digital - Pencatat Meteran &amp; Tagihan Air</span>
           </div>
           <span>Kelola tagihan air warga dengan mudah</span>

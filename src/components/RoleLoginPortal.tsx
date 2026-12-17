@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   AlertCircle,
-  Droplets,
   Eye,
   EyeOff,
   KeyRound,
@@ -104,9 +103,11 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
         {/* Compact Brand Header */}
         <header className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-700 text-white">
-              <Droplets className="h-5 w-5" />
-            </div>
+            <img
+              src="/assets/aistudio/IMG-20261217-WA6330_687e64de.jpg"
+              alt="Ikon PAMSIMAS Digital"
+              className="h-10 w-10 shrink-0 rounded-xl object-cover object-top"
+            />
             <div className="min-w-0">
               <h1 className="text-base font-extrabold tracking-tight text-slate-900 truncate">
                 PAMSIMAS DIGITAL
