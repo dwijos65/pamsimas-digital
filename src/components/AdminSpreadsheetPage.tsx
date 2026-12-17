@@ -5,11 +5,9 @@ import {
   Banknote,
   CalendarClock,
   CalendarDays,
-  Check,
   CheckCircle2,
   ChevronDown,
   Clock,
-  Copy,
   Download,
   FileSpreadsheet,
   Globe,
@@ -104,8 +102,6 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   const [receiptRow, setReceiptRow] = useState<ComputedMeterRow | null>(null);
   const [paymentRow, setPaymentRow] = useState<ComputedMeterRow | null>(null);
   const [showAdminAccessModal, setShowAdminAccessModal] = useState(false);
-  const [copiedShareUrl, setCopiedShareUrl] = useState(false);
-  const [publishedShareUrl, setPublishedShareUrl] = useState<string | null>(null);
   const [isPublishing, setIsPublishing] = useState(false);
 
   // Setup inputs
@@ -265,16 +261,6 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     const start = (safePage - 1) * pageSize;
     return filteredRows.slice(start, start + pageSize);
   }, [filteredRows, safePage, pageSize]);
-
-  const handleCopyShareUrl = async (value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedShareUrl(true);
-      window.setTimeout(() => setCopiedShareUrl(false), 2200);
-    } catch {
-      // Clipboard unavailable
-    }
-  };
 
   const updateWorkbookRows = (updater: (prevRows: MeterRecord[]) => MeterRecord[]) => {
     onUpdateWorkbook((prev) => {
@@ -540,7 +526,6 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
         throw new Error(data.error || 'Gagal membagikan data tagihan.');
       }
 
-      setPublishedShareUrl(`${window.location.origin}/`);
       setStatusBanner({
         type: 'success',
         text: `Data ${computedRows.length} pelanggan berhasil dibagikan. Pelanggan kini bisa langsung mencari tagihan dengan mengetik namanya.`,
@@ -939,18 +924,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       <div className="rounded-xl border border-slate-200 bg-white p-4">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-              <span className="font-semibold text-blue-700">Mode Admin</span>
-              {adminEmail && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span>{adminEmail}</span>
-                </>
-              )}
-              <span aria-hidden="true">·</span>
-              <span>Perubahan tersimpan otomatis</span>
-            </div>
-            <div className="mt-1.5 flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <h1 className="text-lg font-bold text-slate-900 sm:text-xl">
                 {workbook.title}
               </h1>
@@ -981,6 +955,9 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
           </div>
 
           <div className="flex w-full flex-col gap-2 lg:w-auto lg:min-w-[360px]">
+            <span className="text-xs text-slate-500">
+              Klik tombol bagikan ke pelanggan untuk meng update data
+            </span>
             {/* Baris 1: Aksi Utama */}
             <button
               type="button"
@@ -1091,31 +1068,6 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
             className="text-xs font-semibold underline shrink-0"
           >
             Tutup
-          </button>
-        </div>
-      )}
-
-      {publishedShareUrl && (
-        <div className="mt-3 flex flex-col gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-slate-700 sm:flex-row sm:items-center sm:justify-between">
-          <p className="font-semibold text-slate-900">
-            Data siap dicek warga! Bagikan link aplikasi ini ke grup WhatsApp agar pelanggan tinggal ketik nama.
-          </p>
-          <button
-            type="button"
-            onClick={() => handleCopyShareUrl(publishedShareUrl)}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-blue-700 bg-white px-3.5 py-2 text-xs font-bold text-blue-800 hover:bg-blue-50 whitespace-nowrap shrink-0"
-          >
-            {copiedShareUrl ? (
-              <>
-                <Check className="h-3.5 w-3.5 text-emerald-600" />
-                <span>Link Tersalin!</span>
-              </>
-            ) : (
-              <>
-                <Copy className="h-3.5 w-3.5" />
-                <span>Salin Link Aplikasi</span>
-              </>
-            )}
           </button>
         </div>
       )}

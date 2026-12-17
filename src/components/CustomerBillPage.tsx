@@ -10,8 +10,6 @@ import {
   ArrowLeft,
   ArrowRight,
   RotateCcw,
-  User,
-  Hash,
 } from 'lucide-react';
 import type { ComputedMeterRow, FineConfig, PaymentStatus } from '../types/meter';
 import {
@@ -425,11 +423,8 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
             </div>
             <div>
               <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-                Cek Tagihan Air TTM
+                Cek Tagihan Air
               </h1>
-              <p className="mt-1.5 text-base leading-relaxed text-slate-600">
-                Cukup ketik <strong className="font-semibold text-slate-800">Nama Pelanggan</strong> Anda lalu tekan tombol pencarian untuk melihat pemakaian dan tagihan bulan ini.
-              </p>
             </div>
           </div>
 
@@ -489,57 +484,6 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
                 ? 'Cari Berdasarkan Nomor Meter Air'
                 : 'Nama Pelanggan atau Nomor Meter'}
             </label>
-
-            <div
-              role="group"
-              aria-label="Opsi Pencarian Pelanggan"
-              className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold"
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchMode('all');
-                  setErrorMsg(null);
-                }}
-                className={`rounded-md px-2.5 py-1.5 transition-colors whitespace-nowrap ${
-                  searchMode === 'all'
-                    ? 'bg-white text-blue-800 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Nama / No Meter
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchMode('name');
-                  setErrorMsg(null);
-                }}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 transition-colors whitespace-nowrap ${
-                  searchMode === 'name'
-                    ? 'bg-white text-blue-800 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <User className="h-3.5 w-3.5" />
-                <span>Nama</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchMode('meter');
-                  setErrorMsg(null);
-                }}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 transition-colors whitespace-nowrap ${
-                  searchMode === 'meter'
-                    ? 'bg-white text-blue-800 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Hash className="h-3.5 w-3.5" />
-                <span>No Meter</span>
-              </button>
-            </div>
           </div>
 
           <div ref={searchBoxRef} className="relative mt-2.5 flex flex-col gap-3 sm:flex-row">

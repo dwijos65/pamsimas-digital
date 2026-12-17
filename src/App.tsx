@@ -217,19 +217,6 @@ export default function App() {
           </a>
 
           <nav className="flex items-center gap-3 sm:gap-6 text-xs sm:text-sm font-semibold text-slate-600">
-            <button
-              type="button"
-              onClick={() => setActiveTab('customer')}
-              className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'customer'
-                  ? 'border-blue-700 text-blue-800'
-                  : 'border-transparent hover:text-slate-900'
-              }`}
-            >
-              <span className="sm:hidden">Tagihan</span>
-              <span className="hidden sm:inline">Cek Tagihan</span>
-            </button>
-
             {userRole === 'admin' && (
               <>
                 <button
@@ -241,7 +228,7 @@ export default function App() {
                       : 'border-transparent hover:text-slate-900'
                   }`}
                 >
-                  <span className="sm:hidden">Lapangan</span>
+                  <span className="sm:hidden">Catat Meter</span>
                   <span className="hidden sm:inline">Mode Lapangan</span>
                 </button>
                 <button
@@ -258,18 +245,6 @@ export default function App() {
                 </button>
               </>
             )}
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('guide')}
-              className={`hidden md:inline-block border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'guide'
-                  ? 'border-blue-700 text-blue-800'
-                  : 'border-transparent hover:text-slate-900'
-              }`}
-            >
-              Panduan
-            </button>
           </nav>
 
           {(userRole === 'guest' || userRole === 'customer') && (

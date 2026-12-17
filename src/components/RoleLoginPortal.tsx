@@ -200,6 +200,14 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                   Buat Email &amp; Passcode baru (min. 6 karakter).
                 </p>
               )}
+              {!authConfig?.canClaimAdminPasscode && authConfig?.allowedAdminHint && (
+                <p className="text-xs text-slate-500">
+                  Email terdaftar:{' '}
+                  <span className="font-medium text-slate-700">
+                    {authConfig.allowedAdminHint}
+                  </span>
+                </p>
+              )}
 
               <div className="relative">
                 <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
