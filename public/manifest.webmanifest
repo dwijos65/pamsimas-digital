@@ -8,9 +8,9 @@
   "theme_color": "#1d4ed8",
   "icons": [
     {
-      "src": "/assets/aistudio/IMG-20261217-WA6330_687e64de.jpg",
-      "sizes": "655x803",
-      "type": "image/jpeg",
+      "src": "/favicon.png",
+      "sizes": "192x192",
+      "type": "image/png",
       "purpose": "any"
     }
   ]
