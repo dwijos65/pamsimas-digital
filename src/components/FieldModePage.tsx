@@ -16,7 +16,7 @@ import {
   SkipForward,
   X,
 } from 'lucide-react';
-import type { ComputedMeterRow, SandboxDataset } from '../types/meter';
+import type { ComputedMeterRow, OrganizationProfile, SandboxDataset } from '../types/meter';
 import {
   calculateTieredBill,
   calculateTieredFine,
@@ -35,6 +35,7 @@ interface FieldModePageProps {
   rows: ComputedMeterRow[];
   workspaceTitle: string;
   organizationName?: string;
+  organizationProfile?: OrganizationProfile;
   activePeriode: string;
   isSandboxMode: boolean;
   sandboxData: SandboxDataset | null;
@@ -52,6 +53,7 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
   rows,
   workspaceTitle,
   organizationName,
+  organizationProfile,
   activePeriode,
   isSandboxMode,
   sandboxData,
@@ -976,7 +978,8 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
         customerRow={liveCurrentRow}
         allRows={rows}
         sheetTitle={workspaceTitle}
-        organizationName={organizationName || workspaceTitle}
+        organizationName={organizationProfile?.name || organizationName || workspaceTitle}
+        organizationProfile={organizationProfile}
         onUpdatePhone={onUpdatePhone}
         onClose={() => setShowWaModal(false)}
       />
@@ -985,7 +988,8 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
         isOpen={showReceiptModal}
         row={liveCurrentRow}
         sourceTitle={workspaceTitle}
-        organizationName={organizationName || workspaceTitle}
+        organizationName={organizationProfile?.name || organizationName || workspaceTitle}
+        organizationProfile={organizationProfile}
         onClose={() => setShowReceiptModal(false)}
       />
     </div>

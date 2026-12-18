@@ -19,6 +19,13 @@ export interface AdminFeeConfig {
   monthlyAdminFee: number;
 }
 
+export interface OrganizationProfile {
+  name: string;
+  address: string;
+  adminWa: string;
+  treasurerName: string;
+}
+
 export interface MeterRecord {
   /** 1-based row index inside the Google Sheet (row 2 = first customer) */
   sheetRowNumber: number;
@@ -113,5 +120,80 @@ export interface SandboxDataset {
   activePeriode: string;
   sheetsByName: Record<string, MeterRecord[]>;
   fineConfig?: FineConfig;
+  organizationProfile?: OrganizationProfile;
 }
 
+export type CashEntryType = 'income' | 'expense';
+export type CashEntryMethod = 'Tunai' | 'Transfer';
+export type CashEntrySource = 'manual' | 'bill';
+export type CashEntryStatus = 'active' | 'void';
+export type TenantMemberRole = 'owner' | 'treasurer';
+
+export interface CashEntry {
+  entryId: string;
+  tenantId: string;
+  receiptNo: string;
+  /** YYYY-MM-DD */
+  date: string;
+  periode: string;
+  type: CashEntryType;
+  category: string;
+  amount: number;
+  description: string;
+  counterparty: string;
+  method: CashEntryMethod;
+  source: CashEntrySource;
+  /** Deterministic reference for auto-synced bills (e.g. bill_{periodId}_{noMeter}) */
+  sourceRef: string;
+  status: CashEntryStatus;
+  voidReason: string;
+  recordedBy: string;
+  recordedRole: TenantMemberRole;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface CashSettings {
+  tenantId?: string;
+  openingBalance: number;
+  openingBalanceDate: string;
+  incomeCategories: string[];
+  expenseCategories: string[];
+}
+
+export interface UserMembershipProfile {
+  uid: string;
+  tenantId: string;
+  role: 'treasurer';
+  status: 'active' | 'disabled';
+  displayName: string;
+  email: string;
+  inviteCode: string;
+  updatedAt?: unknown;
+}
+
+export interface TenantMemberProfile {
+  uid: string;
+  tenantId: string;
+  email: string;
+  displayName: string;
+  role: 'treasurer';
+  status: 'active' | 'disabled';
+  inviteCode: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface TreasurerInviteProfile {
+  code: string;
+  tenantId: string;
+  villageName: string;
+  displayName: string;
+  status: 'unused' | 'used' | 'disabled';
+  createdByUid: string;
+  claimedByUid?: string | null;
+  claimedEmail?: string | null;
+  claimedAt?: unknown;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}

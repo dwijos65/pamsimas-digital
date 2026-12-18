@@ -7,7 +7,7 @@ import {
   Receipt,
   X,
 } from 'lucide-react';
-import type { ComputedMeterRow } from '../types/meter';
+import type { ComputedMeterRow, OrganizationProfile } from '../types/meter';
 import {
   DEFAULT_TIER_TARIFF,
   formatNumber,
@@ -22,6 +22,7 @@ interface ReceiptPrintModalProps {
   allRows?: ComputedMeterRow[];
   sourceTitle?: string;
   organizationName?: string;
+  organizationProfile?: OrganizationProfile;
   onSelectRow?: (row: ComputedMeterRow) => void;
   onClose: () => void;
 }
@@ -32,6 +33,7 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
   allRows = [],
   sourceTitle,
   organizationName,
+  organizationProfile,
   onSelectRow,
   onClose,
 }) => {
@@ -66,10 +68,14 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
   }).format(new Date());
 
   const displayOrgName = (
+    organizationProfile?.name ||
     organizationName ||
     sourceTitle ||
     'Pengelola Air Bersih'
   ).trim();
+  const orgAddress = (organizationProfile?.address || '').trim();
+  const orgAdminWa = (organizationProfile?.adminWa || '').trim();
+  const orgTreasurer = (organizationProfile?.treasurerName || '').trim();
   const trimmedSource = (sourceTitle || '').trim();
   const showSourceSubtitle =
     Boolean(trimmedSource) &&
@@ -175,7 +181,17 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
                 <p className="mt-0.5 text-xs font-bold tracking-tight uppercase text-slate-800">
                   {displayOrgName}
                 </p>
-                <p className="mt-0.5 text-[11px] font-semibold">
+                {orgAddress && (
+                  <p className="mt-0.5 text-[10px] leading-snug text-slate-600">
+                    {orgAddress}
+                  </p>
+                )}
+                {orgAdminWa && (
+                  <p className="mt-0.5 text-[10px] text-slate-600">
+                    WA Pengurus: {orgAdminWa}
+                  </p>
+                )}
+                <p className="mt-1 text-[11px] font-semibold">
                   {row.status === 'Lunas'
                     ? 'BUKTI PEMBAYARAN AIR'
                     : 'STRUK TAGIHAN AIR'}
@@ -292,6 +308,12 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
 
               <div className="text-center text-[10px] text-slate-600 space-y-0.5">
                 <p>Dicetak: {printedDate}</p>
+                {orgTreasurer && (
+                  <p className="font-semibold text-slate-800">
+                    Bendahara: {orgTreasurer}
+                  </p>
+                )}
+                {orgAdminWa && <p>WA Pengurus: {orgAdminWa}</p>}
                 <p className="font-semibold text-slate-800">
                   {row.status === 'Lunas'
                     ? 'Terima kasih atas pembayaran Anda.'
@@ -310,7 +332,15 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
                   <h3 className="text-xl font-extrabold tracking-tight text-slate-900">
                     {displayOrgName}
                   </h3>
-                  <p className="text-xs text-slate-600">
+                  {orgAddress && (
+                    <p className="mt-0.5 text-xs text-slate-600">{orgAddress}</p>
+                  )}
+                  {orgAdminWa && (
+                    <p className="text-xs text-slate-600">
+                      WA Pengurus: <span className="font-mono-num font-semibold">{orgAdminWa}</span>
+                    </p>
+                  )}
+                  <p className="mt-1 text-xs font-medium text-slate-700">
                     {row.status === 'Lunas'
                       ? 'Kuitansi Bukti Pembayaran Air'
                       : 'Surat Rincian Tagihan Air'}
@@ -432,9 +462,9 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
                   </p>
                 </div>
                 <div className="text-center">
-                  <p>Petugas {displayOrgName}</p>
-                  <div className="mt-10 w-36 border-t border-slate-400 pt-1 text-[11px]">
-                    Tanda Tangan / Cap
+                  <p>Bendahara {displayOrgName}</p>
+                  <div className="mt-10 w-40 border-t border-slate-400 pt-1 text-[11px] font-semibold text-slate-800">
+                    {orgTreasurer || 'Tanda Tangan / Cap'}
                   </div>
                 </div>
               </div>

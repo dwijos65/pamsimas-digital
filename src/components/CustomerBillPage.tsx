@@ -11,7 +11,12 @@ import {
   ArrowRight,
   RotateCcw,
 } from 'lucide-react';
-import type { ComputedMeterRow, FineConfig, PaymentStatus } from '../types/meter';
+import type {
+  ComputedMeterRow,
+  FineConfig,
+  OrganizationProfile,
+  PaymentStatus,
+} from '../types/meter';
 import {
   calculateTieredBill,
   calculateTieredFine,
@@ -62,6 +67,7 @@ interface CustomerBillPageProps {
   liveRows: ComputedMeterRow[] | null;
   liveSheetTitle: string | null;
   organizationName?: string;
+  organizationProfile?: OrganizationProfile;
   fineConfig?: FineConfig;
   isSandboxMode?: boolean;
   userRole?: 'guest' | 'customer' | 'admin';
@@ -146,6 +152,7 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
   liveRows,
   liveSheetTitle,
   organizationName,
+  organizationProfile,
   fineConfig = DEFAULT_FINE_CONFIG,
   isSandboxMode = false,
   userRole = 'customer',
@@ -1144,18 +1151,28 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  const selectedVillageHeader = activeVillages.find(
+                    (v) => v.slug === villageSlug
+                  );
                   const resolvedOrgName = (
+                    cloudHeader?.organizationProfile?.name ||
                     cloudHeader?.villageName ||
+                    organizationProfile?.name ||
                     organizationName ||
-                    activeVillages.find((v) => v.slug === villageSlug)?.villageName ||
+                    selectedVillageHeader?.villageName ||
                     billResult.sourceTitle ||
                     liveSheetTitle ||
                     ''
                   ).trim();
+                  const resolvedOrgProfile: OrganizationProfile | undefined =
+                    cloudHeader?.organizationProfile ||
+                    organizationProfile ||
+                    selectedVillageHeader?.organizationProfile;
                   downloadThermal80mmReceiptPdf(
                     toComputedRowForReceipt(billResult, fineConfig),
                     billResult.sourceTitle,
-                    resolvedOrgName || undefined
+                    resolvedOrgName || undefined,
+                    resolvedOrgProfile
                   );
                 }}
                 className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-800 whitespace-nowrap shrink-0"

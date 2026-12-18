@@ -6,6 +6,7 @@ import type {
   FineConfig,
   FineStartTiming,
   MeterRecord,
+  OrganizationProfile,
   PaymentStatus,
   SandboxDataset,
   SheetMetadata,
@@ -159,9 +160,18 @@ export function formatTieredTariffInline(
 
 export function buildCustomerWaMessage(
   row: ComputedMeterRow,
-  organizationName?: string
+  organizationName?: string,
+  organizationProfile?: OrganizationProfile
 ): string {
-  const orgLabel = (organizationName || '').trim();
+  const orgLabel = (organizationProfile?.name || organizationName || '').trim();
+  const orgAddress = (organizationProfile?.address || '').trim();
+  const orgAdminWa = (organizationProfile?.adminWa || '').trim();
+  const orgTreasurer = (organizationProfile?.treasurerName || '').trim();
+  const orgHeaderLines: string[] = [
+    ...(orgAddress ? [`Alamat   : ${orgAddress}`] : []),
+    ...(orgAdminWa ? [`WA Pengurus: ${orgAdminWa}`] : []),
+    ...(orgTreasurer ? [`Bendahara: ${orgTreasurer}`] : []),
+  ];
   const periodeText = row.periode || 'Bulan Berjalan';
   const meterAkhirText =
     row.meterAkhir === null ? 'Belum dicatat' : `${formatNumber(row.meterAkhir)} m³`;
@@ -205,6 +215,7 @@ export function buildCustomerWaMessage(
       orgLabel
         ? `*BUKTI PEMBAYARAN AIR - ${orgLabel.toUpperCase()}*`
         : `*BUKTI PEMBAYARAN AIR*`,
+      ...orgHeaderLines,
       `Periode: ${periodeText}`,
       `--------------------------------`,
       `No Meter : ${row.noMeter}`,
@@ -222,11 +233,14 @@ export function buildCustomerWaMessage(
       `Status   : *SUDAH LUNAS*`,
       ``,
       `Terima kasih atas pembayaran tagihan air Anda.`,
+      ...(orgTreasurer ? [`Bendahara: ${orgTreasurer}`] : []),
+      ...(orgAdminWa ? [`Info/Kontak Pengurus: ${orgAdminWa}`] : []),
     ].join('\n');
   }
 
   return [
     orgLabel ? `*TAGIHAN AIR - ${orgLabel.toUpperCase()}*` : `*TAGIHAN AIR*`,
+    ...orgHeaderLines,
     `Periode: ${periodeText}`,
     `--------------------------------`,
     `No Meter : ${row.noMeter}`,
@@ -248,7 +262,10 @@ export function buildCustomerWaMessage(
     `*TOTAL TAGIHAN: ${formatRupiah(row.tagihan)}*`,
     `Status   : *BELUM LUNAS*`,
     ``,
-    `Mohon segera melakukan pembayaran ke pengurus ${orgLabel || 'air bersih'}. Terima kasih.`,
+    `Mohon segera melakukan pembayaran ke pengurus ${orgLabel || 'air bersih'}${
+      orgTreasurer ? ` (Bendahara: ${orgTreasurer})` : ''
+    }. Terima kasih.`,
+    ...(orgAdminWa ? [`Info/Konfirmasi WA: ${orgAdminWa}`] : []),
   ].join('\n');
 }
 
@@ -256,7 +273,8 @@ export function buildReportWaMessage(
   rows: ComputedMeterRow[],
   filterType: 'summary' | 'unpaid' | 'paid',
   sheetTitle: string,
-  organizationName?: string
+  organizationName?: string,
+  organizationProfile?: OrganizationProfile
 ): string {
   const periode = rows.find((r) => r.periode)?.periode || getCurrentIndonesianPeriode();
   const recorded = rows.filter((r) => r.isRecorded && !r.hasError);
@@ -274,11 +292,22 @@ export function buildReportWaMessage(
   const totalPaidAmount = paidRows.reduce((acc, r) => acc + (r.hasError ? 0 : r.tagihan), 0);
   const totalUnpaidAmount = unpaidRows.reduce((acc, r) => acc + (r.hasError ? 0 : r.tagihan), 0);
 
-  const orgLabel = (organizationName || sheetTitle || '').trim();
+  const orgLabel = (organizationProfile?.name || organizationName || sheetTitle || '').trim();
+  const orgAddress = (organizationProfile?.address || '').trim();
+  const orgAdminWa = (organizationProfile?.adminWa || '').trim();
+  const orgTreasurer = (organizationProfile?.treasurerName || '').trim();
+  const orgFooterLines: string[] = [
+    ...(orgTreasurer || orgAdminWa ? [``] : []),
+    ...(orgTreasurer ? [`Bendahara: ${orgTreasurer}`] : []),
+    ...(orgAdminWa ? [`WA Pengurus: ${orgAdminWa}`] : []),
+  ];
   const headerLines = [
     orgLabel
       ? `*LAPORAN TAGIHAN AIR - ${orgLabel.toUpperCase()}*`
       : `*LAPORAN TAGIHAN AIR*`,
+    ...(orgAddress ? [`Alamat   : ${orgAddress}`] : []),
+    ...(orgAdminWa ? [`WA Pengurus: ${orgAdminWa}`] : []),
+    ...(orgTreasurer ? [`Bendahara: ${orgTreasurer}`] : []),
     `Sumber: ${sheetTitle}`,
     `Periode: ${periode}`,
     `--------------------------------`,
@@ -295,7 +324,7 @@ export function buildReportWaMessage(
   ];
 
   if (filterType === 'summary') {
-    return headerLines.join('\n');
+    return [...headerLines, ...orgFooterLines].join('\n');
   }
 
   if (filterType === 'unpaid') {
@@ -324,6 +353,7 @@ export function buildReportWaMessage(
       `*DAFTAR BELUM LUNAS (${unpaidRows.length}):*`,
       ...(listLines.length > 0 ? listLines : ['Semua pelanggan sudah lunas.']),
       ...(extra ? [extra] : []),
+      ...orgFooterLines,
     ].join('\n');
   }
 
@@ -349,6 +379,7 @@ export function buildReportWaMessage(
     `*DAFTAR SUDAH LUNAS (${paidRows.length}):*`,
     ...(listLines.length > 0 ? listLines : ['Belum ada pelanggan berstatus Lunas.']),
     ...(extra ? [extra] : []),
+    ...orgFooterLines,
   ].join('\n');
 }
 

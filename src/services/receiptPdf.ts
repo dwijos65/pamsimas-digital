@@ -1,5 +1,5 @@
 import { jsPDF } from 'jspdf';
-import type { ComputedMeterRow } from '../types/meter';
+import type { ComputedMeterRow, OrganizationProfile } from '../types/meter';
 import {
   DEFAULT_TIER_TARIFF,
   formatNumber,
@@ -15,7 +15,8 @@ function drawReceiptContent(
   doc: jsPDF,
   row: ComputedMeterRow,
   sourceTitle?: string,
-  organizationName?: string
+  organizationName?: string,
+  organizationProfile?: OrganizationProfile
 ): number {
   const tier1Rate = row.harga > 0 ? row.harga : DEFAULT_TIER_TARIFF.tier1Price;
   const tier2Rate =
@@ -63,12 +64,16 @@ function drawReceiptContent(
   };
 
   const orgHeading = (
+    organizationProfile?.name ||
     organizationName ||
     sourceTitle ||
     'PENGELOLA AIR BERSIH'
   )
     .trim()
     .toUpperCase();
+  const orgAddress = (organizationProfile?.address || '').trim();
+  const orgAdminWa = (organizationProfile?.adminWa || '').trim();
+  const orgTreasurer = (organizationProfile?.treasurerName || '').trim();
 
   // Header
   doc.setTextColor(15, 23, 42);
@@ -83,8 +88,26 @@ function drawReceiptContent(
     doc.text(line, PAPER_WIDTH_MM / 2, y, { align: 'center' });
     y += 3.8;
   });
-  y += 0.4;
 
+  if (orgAddress) {
+    doc.setFont('courier', 'normal');
+    doc.setFontSize(7.5);
+    const addrLines = doc.splitTextToSize(orgAddress, CONTENT_WIDTH_MM) as string[];
+    addrLines.slice(0, 3).forEach((line) => {
+      doc.text(line, PAPER_WIDTH_MM / 2, y, { align: 'center' });
+      y += 3.3;
+    });
+  }
+
+  if (orgAdminWa) {
+    doc.setFont('courier', 'normal');
+    doc.setFontSize(7.5);
+    doc.text(`WA Pengurus: ${orgAdminWa}`, PAPER_WIDTH_MM / 2, y, { align: 'center' });
+    y += 3.4;
+  }
+
+  y += 0.6;
+  doc.setFont('courier', 'bold');
   doc.setFontSize(8.5);
   doc.text(
     row.status === 'Lunas' ? 'BUKTI PEMBAYARAN AIR' : 'STRUK TAGIHAN AIR',
@@ -202,6 +225,20 @@ function drawReceiptContent(
   doc.text(`Dicetak: ${printedDate}`, PAPER_WIDTH_MM / 2, y, { align: 'center' });
   y += 3.8;
 
+  if (orgTreasurer) {
+    doc.setFont('courier', 'bold');
+    doc.setFontSize(7.8);
+    doc.text(`Bendahara: ${orgTreasurer}`, PAPER_WIDTH_MM / 2, y, { align: 'center' });
+    y += 3.6;
+  }
+
+  if (orgAdminWa) {
+    doc.setFont('courier', 'normal');
+    doc.setFontSize(7.5);
+    doc.text(`WA: ${orgAdminWa}`, PAPER_WIDTH_MM / 2, y, { align: 'center' });
+    y += 3.6;
+  }
+
   doc.setFont('courier', 'bold');
   doc.setFontSize(8);
   const footerMsg =
@@ -220,7 +257,8 @@ function drawReceiptContent(
 export function downloadThermal80mmReceiptPdf(
   row: ComputedMeterRow,
   sourceTitle?: string,
-  organizationName?: string
+  organizationName?: string,
+  organizationProfile?: OrganizationProfile
 ): void {
   // Pass 1: measure exact receipt height on 80mm thermal roll
   const measureDoc = new jsPDF({
@@ -230,7 +268,9 @@ export function downloadThermal80mmReceiptPdf(
   });
   const requiredHeight = Math.max(
     95,
-    Math.ceil(drawReceiptContent(measureDoc, row, sourceTitle, organizationName))
+    Math.ceil(
+      drawReceiptContent(measureDoc, row, sourceTitle, organizationName, organizationProfile)
+    )
   );
 
   // Pass 2: render final 80mm thermal PDF with exact height
@@ -239,7 +279,7 @@ export function downloadThermal80mmReceiptPdf(
     unit: 'mm',
     format: [PAPER_WIDTH_MM, requiredHeight],
   });
-  drawReceiptContent(pdfDoc, row, sourceTitle, organizationName);
+  drawReceiptContent(pdfDoc, row, sourceTitle, organizationName, organizationProfile);
 
   const safeMeter = (row.noMeter || 'Struk').replace(/[^a-zA-Z0-9_-]+/g, '-');
   const safeName = (row.nama || '')

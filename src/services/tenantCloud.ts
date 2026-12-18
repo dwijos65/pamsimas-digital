@@ -36,6 +36,7 @@ import type {
   ComputedMeterRow,
   FineConfig,
   MeterRecord,
+  OrganizationProfile,
   SandboxDataset,
   TierTariffConfig,
 } from '../types/meter';
@@ -50,11 +51,25 @@ export const SLUG_MIN = 2;
 export const SLUG_MAX = 80;
 export const VILLAGE_NAME_MIN = 2;
 export const VILLAGE_NAME_MAX = 120;
+export const ORG_ADDRESS_MAX = 200;
+export const ORG_WA_MAX = 40;
+export const ORG_TREASURER_MAX = 120;
 export const SELLER_NOTE_MAX = 300;
 export const PERIODE_MAX = 60;
 export const EMAIL_MAX = 120;
 export const PRIVATE_CHUNK_SIZE = 100;
 export const PUBLIC_CHUNK_SIZE = 200;
+
+export function sanitizeOrganizationProfile(
+  input?: Partial<OrganizationProfile> | null
+): OrganizationProfile {
+  return {
+    name: String(input?.name || '').trim().slice(0, VILLAGE_NAME_MAX),
+    address: String(input?.address || '').trim().slice(0, ORG_ADDRESS_MAX),
+    adminWa: String(input?.adminWa || '').trim().slice(0, ORG_WA_MAX),
+    treasurerName: String(input?.treasurerName || '').trim().slice(0, ORG_TREASURER_MAX),
+  };
+}
 
 export type ActivationCodeStatus = 'unused' | 'used' | 'disabled';
 export type TenantStatus = 'active' | 'disabled';
@@ -91,6 +106,7 @@ export interface TenantProfile {
   fineConfig?: FineConfig;
   tariffConfig?: TierTariffConfig;
   adminFeeConfig?: AdminFeeConfig;
+  organizationProfile?: OrganizationProfile;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -104,6 +120,7 @@ export interface PublicTenantHeader {
   totalCustomers: number;
   chunkCount: number;
   status: TenantStatus;
+  organizationProfile?: OrganizationProfile;
   updatedAt?: Timestamp | null;
 }
 
@@ -802,6 +819,9 @@ export async function loadTenantWorkbookFromCloud(
     activePeriode,
     sheetsByName,
     fineConfig: tenant.fineConfig,
+    ...(tenant.organizationProfile
+      ? { organizationProfile: sanitizeOrganizationProfile(tenant.organizationProfile) }
+      : {}),
   };
 }
 
@@ -832,16 +852,25 @@ export async function saveTenantWorkbookToCloud(params: {
 
   const periodes = workbook.periodes.slice(0, 60);
   const periodesToWrite =
-    params.changedPeriodes && params.changedPeriodes.length > 0
+    params.changedPeriodes !== undefined
       ? params.changedPeriodes.filter((p) => periodes.includes(p))
       : periodes;
 
+  const sanitizedOrg = workbook.organizationProfile
+    ? sanitizeOrganizationProfile(workbook.organizationProfile)
+    : undefined;
+  const resolvedTenantName =
+    sanitizedOrg?.name && sanitizedOrg.name.length >= VILLAGE_NAME_MIN
+      ? sanitizedOrg.name
+      : String(workbook.title || tenant.name).trim().slice(0, VILLAGE_NAME_MAX) || tenant.name;
+
   const batch = writeBatch(db);
   batch.update(tenantRef, {
-    name: String(workbook.title || tenant.name).trim().slice(0, VILLAGE_NAME_MAX) || tenant.name,
+    name: resolvedTenantName,
     activePeriode: String(workbook.activePeriode || '').trim().slice(0, PERIODE_MAX),
     periodes: periodes.map((p) => String(p).trim().slice(0, PERIODE_MAX)),
     ...(workbook.fineConfig ? { fineConfig: workbook.fineConfig } : {}),
+    ...(sanitizedOrg ? { organizationProfile: sanitizedOrg } : {}),
     updatedAt: serverTimestamp(),
   });
 
@@ -948,16 +977,28 @@ export async function publishTenantPublicBills(params: {
   );
   const slug = tenant.slug;
 
+  const sanitizedOrg = workbook.organizationProfile
+    ? sanitizeOrganizationProfile(workbook.organizationProfile)
+    : tenant.organizationProfile
+    ? sanitizeOrganizationProfile(tenant.organizationProfile)
+    : undefined;
+  const resolvedVillageName = (
+    sanitizedOrg?.name && sanitizedOrg.name.length >= VILLAGE_NAME_MIN
+      ? sanitizedOrg.name
+      : tenant.name
+  ).slice(0, VILLAGE_NAME_MAX);
+
   const batch = writeBatch(db);
   batch.set(doc(db, 'publicTenants', slug), {
     tenantId: tenant.tenantId,
     slug,
-    villageName: tenant.name.slice(0, VILLAGE_NAME_MAX),
-    spreadsheetTitle: String(workbook.title || tenant.name).trim().slice(0, VILLAGE_NAME_MAX),
+    villageName: resolvedVillageName,
+    spreadsheetTitle: String(workbook.title || resolvedVillageName).trim().slice(0, VILLAGE_NAME_MAX),
     activePeriode: String(workbook.activePeriode || '').trim().slice(0, PERIODE_MAX),
     totalCustomers: sanitizedRecords.length,
     chunkCount,
     status: 'active',
+    ...(sanitizedOrg ? { organizationProfile: sanitizedOrg } : {}),
     updatedAt: serverTimestamp(),
   });
 

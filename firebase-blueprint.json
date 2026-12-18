@@ -204,6 +204,16 @@
           "type": "object",
           "description": "Monthly admin fee configuration."
         },
+        "organizationProfile": {
+          "type": "object",
+          "description": "Paguyuban profile displayed on receipts and WhatsApp messages (name, address, adminWa, treasurerName).",
+          "properties": {
+            "name": { "type": "string", "maxLength": 120 },
+            "address": { "type": "string", "maxLength": 200 },
+            "adminWa": { "type": "string", "maxLength": 40 },
+            "treasurerName": { "type": "string", "maxLength": 120 }
+          }
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -328,6 +338,16 @@
           "type": "string",
           "enum": ["active", "disabled"]
         },
+        "organizationProfile": {
+          "type": "object",
+          "description": "Public paguyuban contact details displayed on downloaded villager receipts.",
+          "properties": {
+            "name": { "type": "string", "maxLength": 120 },
+            "address": { "type": "string", "maxLength": 200 },
+            "adminWa": { "type": "string", "maxLength": 40 },
+            "treasurerName": { "type": "string", "maxLength": 120 }
+          }
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -371,6 +391,104 @@
         }
       },
       "required": ["chunkId", "tenantId", "slug", "chunkIndex", "records", "updatedAt"]
+    },
+    "TreasurerInvite": {
+      "title": "TreasurerInvite",
+      "description": "One-time invitation code created by a tenant admin so a separate treasurer account can join.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 4, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "villageName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["unused", "used", "disabled"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "claimedByUid": { "type": "string", "maxLength": 128 },
+        "claimedEmail": { "type": "string", "maxLength": 120 },
+        "claimedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "tenantId", "villageName", "displayName", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "UserMembership": {
+      "title": "UserMembership",
+      "description": "Direct UID-to-tenant lookup for treasurer accounts.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["treasurer"] },
+        "status": { "type": "string", "enum": ["active", "disabled"] },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "inviteCode": { "type": "string", "minLength": 4, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "tenantId", "role", "status", "displayName", "email", "inviteCode", "updatedAt"]
+    },
+    "TenantMember": {
+      "title": "TenantMember",
+      "description": "Authorized treasurer account attached to a single tenant workspace.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["treasurer"] },
+        "status": { "type": "string", "enum": ["active", "disabled"] },
+        "inviteCode": { "type": "string", "minLength": 4, "maxLength": 40, "pattern": "^[A-Z0-9\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "tenantId", "email", "displayName", "role", "status", "inviteCode", "createdAt", "updatedAt"]
+    },
+    "CashConfig": {
+      "title": "CashConfig",
+      "description": "Opening balance and customizable income/expense categories for a tenant cash book.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "openingBalance": { "type": "number" },
+        "openingBalanceDate": { "type": "string", "maxLength": 20 },
+        "incomeCategories": { "type": "array", "description": "Bounded list (max 40) of income category names." },
+        "expenseCategories": { "type": "array", "description": "Bounded list (max 40) of expense category names." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "openingBalance", "openingBalanceDate", "incomeCategories", "expenseCategories", "updatedAt"]
+    },
+    "CashEntry": {
+      "title": "CashEntry",
+      "description": "Single private cash-in or cash-out ledger transaction inside a tenant workspace.",
+      "type": "object",
+      "properties": {
+        "entryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receiptNo": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "periode": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "type": { "type": "string", "enum": ["income", "expense"] },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "amount": { "type": "number" },
+        "description": { "type": "string", "maxLength": 240 },
+        "counterparty": { "type": "string", "maxLength": 120 },
+        "method": { "type": "string", "enum": ["Tunai", "Transfer"] },
+        "source": { "type": "string", "enum": ["manual", "bill"] },
+        "sourceRef": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["active", "void"] },
+        "voidReason": { "type": "string", "maxLength": 160 },
+        "recordedBy": { "type": "string", "maxLength": 120 },
+        "recordedRole": { "type": "string", "enum": ["owner", "treasurer"] },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "entryId", "tenantId", "receiptNo", "date", "periode", "type", "category",
+        "amount", "description", "counterparty", "method", "source", "sourceRef",
+        "status", "voidReason", "recordedBy", "recordedRole", "createdAtMs", "updatedAtMs", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -405,6 +523,26 @@
     "/publicTenants/{tenantSlug}/chunks/{chunkId}": {
       "schema": { "$ref": "#/entities/PublicTenantChunk" },
       "description": "Sanitized public villager bill chunks (no WhatsApp phone numbers)."
+    },
+    "/treasurerInvites/{codeKey}": {
+      "schema": { "$ref": "#/entities/TreasurerInvite" },
+      "description": "One-time invitation codes for separate treasurer login accounts."
+    },
+    "/userMemberships/{uid}": {
+      "schema": { "$ref": "#/entities/UserMembership" },
+      "description": "Direct UID-to-tenant lookup for treasurer users."
+    },
+    "/tenants/{tenantId}/members/{uid}": {
+      "schema": { "$ref": "#/entities/TenantMember" },
+      "description": "Authorized treasurer accounts belonging to a tenant."
+    },
+    "/tenants/{tenantId}/cashConfig/{configId}": {
+      "schema": { "$ref": "#/entities/CashConfig" },
+      "description": "Opening balance and customizable categories for the tenant cash book."
+    },
+    "/tenants/{tenantId}/cashEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/CashEntry" },
+      "description": "Private cash-in and cash-out ledger entries for a tenant."
     }
   }
 }

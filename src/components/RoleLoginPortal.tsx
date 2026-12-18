@@ -21,6 +21,10 @@ import {
   type ActivationCodeCheckResult,
   type PublicTenantHeader,
 } from '../services/tenantCloud';
+import {
+  checkTreasurerInviteCode,
+  type TreasurerInviteCheckResult,
+} from '../services/treasurerCloud';
 
 interface RoleLoginPortalProps {
   authConfig: AuthConfigStatus | null;
@@ -37,6 +41,13 @@ interface RoleLoginPortalProps {
     rawCode: string;
     email: string;
     passcode: string;
+  }) => Promise<void>;
+  onTreasurerLogin?: (email: string, passcode: string) => Promise<void>;
+  onActivateTreasurer?: (params: {
+    rawCode: string;
+    email: string;
+    passcode: string;
+    displayName?: string;
   }) => Promise<void>;
   onOpenSellerPanel: () => void;
   onOpenGuide: () => void;
@@ -80,6 +91,8 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
   onAdminPasscodeLogin,
   onAdminPasscodeClaim,
   onActivateBuyer,
+  onTreasurerLogin,
+  onActivateTreasurer,
   onOpenSellerPanel,
   onOpenGuide,
   onClearErrors,
@@ -92,6 +105,20 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
   const [hasRegisteredOnDevice, setHasRegisteredOnDevice] = useState<boolean>(
     detectDeviceAdminRegistered
   );
+
+  // Treasurer Mode state
+  const [showTreasurerMode, setShowTreasurerMode] = useState(false);
+  const [treasurerSubMode, setTreasurerSubMode] = useState<'login' | 'activate'>('login');
+  const [treasurerEmail, setTreasurerEmail] = useState('');
+  const [treasurerPasscode, setTreasurerPasscode] = useState('');
+  const [treasurerName, setTreasurerName] = useState('');
+  const [treasurerInviteCode, setTreasurerInviteCode] = useState('');
+  const [treasurerCodeCheck, setTreasurerCodeCheck] =
+    useState<TreasurerInviteCheckResult | null>(null);
+  const [isCheckingTreasurerCode, setIsCheckingTreasurerCode] = useState(false);
+  const [showTreasurerPass, setShowTreasurerPass] = useState(false);
+  const [treasurerError, setTreasurerError] = useState<string | null>(null);
+  const [isTreasurerBusy, setIsTreasurerBusy] = useState(false);
 
   // Login Admin state
   const [adminEmail, setAdminEmail] = useState('');
@@ -117,9 +144,20 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
   const [resetError, setResetError] = useState<string | null>(null);
   const [resetSuccess, setResetSuccess] = useState<string | null>(null);
 
-  // Support deep link ?aktivasi=CODE
+  // Support deep links ?aktivasi=CODE and ?bendahara=CODE
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const treasurerParam = params.get('bendahara');
+    if (treasurerParam) {
+      const normalized = normalizeActivationCode(treasurerParam);
+      if (normalized) {
+        setShowTreasurerMode(true);
+        setTreasurerSubMode('activate');
+        setTreasurerInviteCode(normalized);
+        void handleVerifyTreasurerCode(normalized);
+        return;
+      }
+    }
     const codeParam = params.get('aktivasi') || params.get('code');
     if (codeParam) {
       const normalized = normalizeActivationCode(codeParam);
@@ -279,11 +317,83 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
     }
   };
 
+  const handleVerifyTreasurerCode = async (overrideCode?: string) => {
+    const target = normalizeActivationCode(overrideCode ?? treasurerInviteCode);
+    setTreasurerError(null);
+    if (!target || target.length < 4) {
+      setTreasurerCodeCheck({
+        valid: false,
+        status: 'not_found',
+        code: target,
+        message: 'Masukkan kode undangan Bendahara minimal 4 karakter.',
+      });
+      return;
+    }
+    setIsCheckingTreasurerCode(true);
+    try {
+      const res = await checkTreasurerInviteCode(target);
+      setTreasurerCodeCheck(res);
+      if (res.valid && res.displayName && !treasurerName.trim()) {
+        setTreasurerName(res.displayName);
+      }
+    } catch (err) {
+      setTreasurerError(
+        err instanceof Error ? err.message : 'Gagal memeriksa kode undangan.'
+      );
+    } finally {
+      setIsCheckingTreasurerCode(false);
+    }
+  };
+
+  const handleTreasurerSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTreasurerError(null);
+    onClearErrors?.();
+    const email = treasurerEmail.trim();
+    const pass = treasurerPasscode.trim();
+    if (!email || !email.includes('@')) {
+      setTreasurerError('Masukkan alamat email Bendahara yang valid.');
+      return;
+    }
+    if (pass.length < 6) {
+      setTreasurerError('Passcode Bendahara minimal 6 karakter.');
+      return;
+    }
+
+    setIsTreasurerBusy(true);
+    try {
+      if (treasurerSubMode === 'activate') {
+        if (!onActivateTreasurer) {
+          throw new Error('Aktivasi Bendahara belum tersedia.');
+        }
+        await onActivateTreasurer({
+          rawCode: normalizeActivationCode(treasurerInviteCode),
+          email,
+          passcode: pass,
+          displayName: treasurerName.trim() || undefined,
+        });
+      } else {
+        if (!onTreasurerLogin) {
+          throw new Error('Login Bendahara belum tersedia.');
+        }
+        await onTreasurerLogin(email, pass);
+      }
+      setTreasurerPasscode('');
+    } catch (err) {
+      setTreasurerError(
+        err instanceof Error ? err.message : 'Gagal masuk sebagai Bendahara.'
+      );
+    } finally {
+      setIsTreasurerBusy(false);
+    }
+  };
+
   const villageDisplayName = lockedVillageHeader?.villageName || lockedVillageSlug;
   const shouldHideTopModeSwitcher =
     (hasRegisteredOnDevice || Boolean(lockedVillageSlug)) &&
     adminMode === 'login' &&
-    !showResetForm;
+    !showResetForm &&
+    !showTreasurerMode;
 
   return (
     <div className="min-h-[100dvh] w-full bg-slate-100 sm:flex sm:items-center sm:justify-center sm:p-4">
@@ -319,7 +429,7 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
         {/* 2 Simple Stacked Login Cards (focus only Admin card during Activation or Reset) */}
         <main className="my-auto flex flex-col gap-3.5 overflow-y-auto py-3">
           {/* Card 1: Pelanggan */}
-          {adminMode === 'login' && !showResetForm && (
+          {adminMode === 'login' && !showResetForm && !showTreasurerMode && (
             <section className="rounded-2xl border border-blue-200 bg-blue-50/40 p-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
@@ -399,7 +509,174 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
             </section>
           )}
 
-          {/* Card 2: Admin (Masuk / Aktivasi Pembeli Baru) */}
+          {/* Card 2: Admin or Bendahara */}
+          {showTreasurerMode ? (
+            <section className="rounded-2xl border border-emerald-200 bg-white p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-700 text-white">
+                    <TicketCheck className="h-4 w-4" />
+                  </div>
+                  <h2 className="text-base font-bold text-slate-900">Bendahara</h2>
+                </div>
+                <div className="grid grid-cols-2 rounded-lg bg-slate-100 p-0.5 text-[11px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTreasurerSubMode('login');
+                      setTreasurerError(null);
+                    }}
+                    className={`rounded-md px-2.5 py-1 whitespace-nowrap ${
+                      treasurerSubMode === 'login'
+                        ? 'bg-white text-slate-900 shadow-2xs'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    Masuk
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTreasurerSubMode('activate');
+                      setTreasurerError(null);
+                    }}
+                    className={`rounded-md px-2.5 py-1 whitespace-nowrap ${
+                      treasurerSubMode === 'activate'
+                        ? 'bg-white text-emerald-700 shadow-2xs'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    Aktivasi
+                  </button>
+                </div>
+              </div>
+
+              <form onSubmit={handleTreasurerSubmit} className="mt-3 space-y-2">
+                {treasurerSubMode === 'activate' && (
+                  <>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        aria-label="Kode Undangan Bendahara"
+                        value={treasurerInviteCode}
+                        maxLength={CODE_KEY_MAX}
+                        onChange={(e) => {
+                          setTreasurerInviteCode(normalizeActivationCode(e.target.value));
+                          setTreasurerCodeCheck(null);
+                        }}
+                        placeholder="Kode (mis. BND-...)"
+                        required
+                        className="font-mono-num h-10 flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-bold uppercase focus:border-emerald-600 focus:bg-white focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleVerifyTreasurerCode()}
+                        disabled={isCheckingTreasurerCode}
+                        className="h-10 shrink-0 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
+                      >
+                        {isCheckingTreasurerCode ? 'Cek...' : 'Cek'}
+                      </button>
+                    </div>
+                    {treasurerCodeCheck && (
+                      <div
+                        className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${
+                          treasurerCodeCheck.valid
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                            : 'border-red-200 bg-red-50 text-red-800'
+                        }`}
+                      >
+                        {treasurerCodeCheck.message}
+                      </div>
+                    )}
+                    <input
+                      type="text"
+                      aria-label="Nama Bendahara"
+                      value={treasurerName}
+                      onChange={(e) => setTreasurerName(e.target.value)}
+                      placeholder="Nama Bendahara"
+                      maxLength={120}
+                      className="h-10 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm focus:border-emerald-600 focus:bg-white focus:outline-none"
+                    />
+                  </>
+                )}
+
+                <div className="relative">
+                  <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="email"
+                    aria-label="Email Bendahara"
+                    value={treasurerEmail}
+                    onChange={(e) => setTreasurerEmail(e.target.value)}
+                    placeholder="Email Bendahara"
+                    autoComplete="email"
+                    required
+                    className="h-10 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-sm focus:border-emerald-600 focus:bg-white focus:outline-none"
+                  />
+                </div>
+
+                <div className="relative">
+                  <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type={showTreasurerPass ? 'text' : 'password'}
+                    aria-label="Passcode Bendahara"
+                    value={treasurerPasscode}
+                    onChange={(e) => setTreasurerPasscode(e.target.value)}
+                    placeholder={
+                      treasurerSubMode === 'activate'
+                        ? 'Buat Passcode (min. 6)'
+                        : 'Passcode Bendahara'
+                    }
+                    autoComplete={
+                      treasurerSubMode === 'activate' ? 'new-password' : 'current-password'
+                    }
+                    required
+                    className="h-10 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-10 text-sm focus:border-emerald-600 focus:bg-white focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowTreasurerPass((v) => !v)}
+                    aria-label={showTreasurerPass ? 'Sembunyikan passcode' : 'Lihat passcode'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 hover:text-slate-700"
+                  >
+                    {showTreasurerPass ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+
+                {(treasurerError || roleError) && (
+                  <p role="alert" className="text-xs font-medium text-red-700">
+                    {treasurerError || roleError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={isTreasurerBusy}
+                  className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-emerald-700 px-4 text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-60"
+                >
+                  {isTreasurerBusy
+                    ? 'Memproses...'
+                    : treasurerSubMode === 'activate'
+                    ? 'Aktifkan Akun Bendahara'
+                    : 'Masuk Bendahara'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowTreasurerMode(false);
+                    setTreasurerError(null);
+                    onClearErrors?.();
+                  }}
+                  className="inline-flex h-8 w-full items-center justify-center text-xs font-semibold text-slate-500 hover:text-slate-900"
+                >
+                  Kembali ke halaman awal
+                </button>
+              </form>
+            </section>
+          ) : (
           <section className="rounded-2xl border border-slate-200 bg-white p-4">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
@@ -755,11 +1032,22 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
               </form>
             )}
           </section>
+          )}
         </main>
 
-        {/* Quiet Bottom Line with Seller Entry */}
+        {/* Quiet Bottom Line with Bendahara & Seller Entry */}
         <footer className="flex items-center justify-between gap-2 text-xs text-slate-400">
-          <span>PAMSIMAS DIGITAL · Layanan Air Warga</span>
+          <button
+            type="button"
+            onClick={() => {
+              setShowTreasurerMode(true);
+              setTreasurerError(null);
+              onClearErrors?.();
+            }}
+            className="font-semibold text-emerald-700 hover:text-emerald-800 transition-colors whitespace-nowrap"
+          >
+            Login Bendahara
+          </button>
           <button
             type="button"
             onClick={onOpenSellerPanel}

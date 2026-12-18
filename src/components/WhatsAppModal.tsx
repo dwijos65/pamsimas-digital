@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Check, CheckCircle2, Clock, Copy, ExternalLink, MessageCircle, X } from 'lucide-react';
-import type { ComputedMeterRow } from '../types/meter';
+import type { ComputedMeterRow, OrganizationProfile } from '../types/meter';
 import {
   buildCustomerWaMessage,
   buildReportWaMessage,
@@ -15,6 +15,7 @@ interface WhatsAppModalProps {
   allRows: ComputedMeterRow[];
   sheetTitle: string;
   organizationName?: string;
+  organizationProfile?: OrganizationProfile;
   onUpdatePhone?: (sheetRowNumber: number, phone: string) => void;
   onClose: () => void;
 }
@@ -26,6 +27,7 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
   allRows,
   sheetTitle,
   organizationName,
+  organizationProfile,
   onUpdatePhone,
   onClose,
 }) => {
@@ -40,14 +42,35 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
 
     if (mode === 'customer' && customerRow) {
       setPhoneInput(customerRow.noWa || '');
-      setMessageText(buildCustomerWaMessage(customerRow, organizationName || sheetTitle));
+      setMessageText(
+        buildCustomerWaMessage(
+          customerRow,
+          organizationName || sheetTitle,
+          organizationProfile
+        )
+      );
     } else if (mode === 'report') {
       setPhoneInput('');
       setMessageText(
-        buildReportWaMessage(allRows, reportFilter, sheetTitle, organizationName)
+        buildReportWaMessage(
+          allRows,
+          reportFilter,
+          sheetTitle,
+          organizationName,
+          organizationProfile
+        )
       );
     }
-  }, [isOpen, mode, customerRow, allRows, sheetTitle, organizationName, reportFilter]);
+  }, [
+    isOpen,
+    mode,
+    customerRow,
+    allRows,
+    sheetTitle,
+    organizationName,
+    organizationProfile,
+    reportFilter,
+  ]);
 
   if (!isOpen) return null;
 

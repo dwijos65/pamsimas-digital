@@ -52,6 +52,15 @@ service cloud.firestore {
       return ts is timestamp;
     }
 
+    function isValidOrganizationProfile(data) {
+      return data is map &&
+        data.keys().hasOnly(['name', 'address', 'adminWa', 'treasurerName']) &&
+        (!('name' in data) || (data.name is string && data.name.size() <= 120)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 200)) &&
+        (!('adminWa' in data) || (data.adminWa is string && data.adminWa.size() <= 40)) &&
+        (!('treasurerName' in data) || (data.treasurerName is string && data.treasurerName.size() <= 120));
+    }
+
     // --- Validation Blueprints ---
     function isValidAdminUser(data) {
       return data.keys().hasAll(['email', 'role', 'createdAt', 'updatedAt']) &&
@@ -96,7 +105,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'tenantId', 'name', 'slug', 'ownerUid', 'ownerEmail',
           'status', 'activationCodeId', 'activePeriode', 'periodes',
-          'fineConfig', 'tariffConfig', 'adminFeeConfig',
+          'fineConfig', 'tariffConfig', 'adminFeeConfig', 'organizationProfile',
           'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.tenantId) &&
@@ -112,6 +121,7 @@ service cloud.firestore {
         (!('fineConfig' in data) || data.fineConfig is map) &&
         (!('tariffConfig' in data) || data.tariffConfig is map) &&
         (!('adminFeeConfig' in data) || data.adminFeeConfig is map) &&
+        (!('organizationProfile' in data) || isValidOrganizationProfile(data.organizationProfile)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
     }
@@ -146,7 +156,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'tenantId', 'slug', 'villageName', 'spreadsheetTitle',
-          'activePeriode', 'totalCustomers', 'chunkCount', 'status', 'updatedAt'
+          'activePeriode', 'totalCustomers', 'chunkCount', 'status',
+          'organizationProfile', 'updatedAt'
         ]) &&
         isValidId(data.tenantId) &&
         isValidSlug(data.slug) &&
@@ -156,6 +167,7 @@ service cloud.firestore {
         data.totalCustomers is number && data.totalCustomers >= 0 && data.totalCustomers <= 5000 &&
         data.chunkCount is number && data.chunkCount >= 0 && data.chunkCount <= 30 &&
         data.status in ['active', 'disabled'] &&
+        (!('organizationProfile' in data) || isValidOrganizationProfile(data.organizationProfile)) &&
         isValidTimestamp(data.updatedAt);
     }
 
@@ -171,6 +183,122 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidTreasurerInvite(data) {
+      return data.keys().hasAll([
+          'code', 'tenantId', 'villageName', 'displayName',
+          'status', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'code', 'tenantId', 'villageName', 'displayName',
+          'status', 'createdByUid', 'claimedByUid', 'claimedEmail',
+          'claimedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidCodeKey(data.code) &&
+        isValidId(data.tenantId) &&
+        data.villageName is string && data.villageName.size() >= 2 && data.villageName.size() <= 120 &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        data.status in ['unused', 'used', 'disabled'] &&
+        isValidId(data.createdByUid) &&
+        (!('claimedByUid' in data) || data.claimedByUid == null || isValidId(data.claimedByUid)) &&
+        (!('claimedEmail' in data) || data.claimedEmail == null || (data.claimedEmail is string && data.claimedEmail.size() <= 120)) &&
+        (!('claimedAt' in data) || data.claimedAt == null || isValidTimestamp(data.claimedAt)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUserMembership(data) {
+      return data.keys().hasAll([
+          'uid', 'tenantId', 'role', 'status', 'displayName',
+          'email', 'inviteCode', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'tenantId', 'role', 'status', 'displayName',
+          'email', 'inviteCode', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidId(data.tenantId) &&
+        data.role == 'treasurer' &&
+        data.status in ['active', 'disabled'] &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        isValidEmail(data.email) &&
+        isValidCodeKey(data.inviteCode) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTenantMember(data) {
+      return data.keys().hasAll([
+          'uid', 'tenantId', 'email', 'displayName', 'role',
+          'status', 'inviteCode', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'tenantId', 'email', 'displayName', 'role',
+          'status', 'inviteCode', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidId(data.tenantId) &&
+        isValidEmail(data.email) &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        data.role == 'treasurer' &&
+        data.status in ['active', 'disabled'] &&
+        isValidCodeKey(data.inviteCode) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCashConfig(data) {
+      return data.keys().hasAll([
+          'tenantId', 'openingBalance', 'openingBalanceDate',
+          'incomeCategories', 'expenseCategories', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tenantId', 'openingBalance', 'openingBalanceDate',
+          'incomeCategories', 'expenseCategories', 'updatedAt'
+        ]) &&
+        isValidId(data.tenantId) &&
+        data.openingBalance is number && data.openingBalance >= -10000000000 && data.openingBalance <= 10000000000 &&
+        data.openingBalanceDate is string && data.openingBalanceDate.size() <= 20 &&
+        data.incomeCategories is list && data.incomeCategories.size() >= 1 && data.incomeCategories.size() <= 40 &&
+        data.incomeCategories[0] is string && data.incomeCategories[0].size() <= 60 &&
+        data.expenseCategories is list && data.expenseCategories.size() >= 1 && data.expenseCategories.size() <= 40 &&
+        data.expenseCategories[0] is string && data.expenseCategories[0].size() <= 60 &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCashEntry(data) {
+      return data.keys().hasAll([
+          'entryId', 'tenantId', 'receiptNo', 'date', 'periode', 'type', 'category',
+          'amount', 'description', 'counterparty', 'method', 'source', 'sourceRef',
+          'status', 'voidReason', 'recordedBy', 'recordedRole', 'createdAtMs',
+          'updatedAtMs', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'entryId', 'tenantId', 'receiptNo', 'date', 'periode', 'type', 'category',
+          'amount', 'description', 'counterparty', 'method', 'source', 'sourceRef',
+          'status', 'voidReason', 'recordedBy', 'recordedRole', 'createdAtMs',
+          'updatedAtMs', 'updatedAt'
+        ]) &&
+        isValidId(data.entryId) &&
+        isValidId(data.tenantId) &&
+        data.receiptNo is string && data.receiptNo.size() >= 1 && data.receiptNo.size() <= 40 &&
+        data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.periode is string && data.periode.size() >= 1 && data.periode.size() <= 60 &&
+        data.type in ['income', 'expense'] &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.amount is number && data.amount >= 0 && data.amount <= 10000000000 &&
+        data.description is string && data.description.size() <= 240 &&
+        data.counterparty is string && data.counterparty.size() <= 120 &&
+        data.method in ['Tunai', 'Transfer'] &&
+        data.source in ['manual', 'bill'] &&
+        data.sourceRef is string && data.sourceRef.size() <= 128 &&
+        data.status in ['active', 'void'] &&
+        data.voidReason is string && data.voidReason.size() <= 160 &&
+        data.recordedBy is string && data.recordedBy.size() <= 120 &&
+        data.recordedRole in ['owner', 'treasurer'] &&
+        data.createdAtMs is number &&
+        data.updatedAtMs is number &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     // Master Gate for Active Tenant Ownership
     function isActiveTenantOwner(tenantId) {
       return isSignedIn() && (
@@ -180,6 +308,19 @@ service cloud.firestore {
           get(/databases/$(database)/documents/tenants/$(tenantId)).data.status == 'active'
         )
       );
+    }
+
+    function isActiveTenantTreasurer(tenantId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/tenants/$(tenantId)) &&
+        get(/databases/$(database)/documents/tenants/$(tenantId)).data.status == 'active' &&
+        exists(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid)).data.role == 'treasurer' &&
+        get(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function isActiveTenantStaff(tenantId) {
+      return isActiveTenantOwner(tenantId) || isActiveTenantTreasurer(tenantId);
     }
 
     // --- Collection Rules ---
@@ -270,10 +411,97 @@ service cloud.firestore {
       allow delete: if isSeller() && isValidCodeKey(codeKey);
     }
 
+    // Treasurer One-Time Invite Codes
+    match /treasurerInvites/{codeKey} {
+      allow get: if isValidCodeKey(codeKey);
+      allow list: if isSignedIn() && isActiveTenantOwner(resource.data.tenantId);
+
+      allow create: if isSignedIn() &&
+        isValidCodeKey(codeKey) &&
+        isValidTreasurerInvite(incoming()) &&
+        incoming().code == codeKey &&
+        incoming().status == 'unused' &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (!('claimedByUid' in incoming()) || incoming().claimedByUid == null) &&
+        (!('claimedEmail' in incoming()) || incoming().claimedEmail == null) &&
+        (!('claimedAt' in incoming()) || incoming().claimedAt == null) &&
+        isActiveTenantOwner(incoming().tenantId);
+
+      allow update: if isSignedIn() &&
+        isValidCodeKey(codeKey) &&
+        isValidTreasurerInvite(incoming()) &&
+        incoming().code == existing().code &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().villageName == existing().villageName &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Owner disables or restores unused invite
+          (
+            isActiveTenantOwner(existing().tenantId) &&
+            incoming().status in ['unused', 'disabled'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'displayName', 'updatedAt'])
+          ) ||
+          // Action 2: Treasurer claims unused invite atomically with member & membership creation
+          (
+            existing().status == 'unused' &&
+            incoming().status == 'used' &&
+            incoming().claimedByUid == request.auth.uid &&
+            incoming().claimedEmail == request.auth.token.email &&
+            incoming().claimedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByUid', 'claimedEmail', 'claimedAt', 'updatedAt']) &&
+            existsAfter(/databases/$(database)/documents/tenants/$(existing().tenantId)/members/$(request.auth.uid)) &&
+            getAfter(/databases/$(database)/documents/tenants/$(existing().tenantId)/members/$(request.auth.uid)).data.inviteCode == codeKey &&
+            getAfter(/databases/$(database)/documents/tenants/$(existing().tenantId)/members/$(request.auth.uid)).data.role == 'treasurer' &&
+            getAfter(/databases/$(database)/documents/tenants/$(existing().tenantId)/members/$(request.auth.uid)).data.status == 'active' &&
+            existsAfter(/databases/$(database)/documents/userMemberships/$(request.auth.uid)) &&
+            getAfter(/databases/$(database)/documents/userMemberships/$(request.auth.uid)).data.tenantId == existing().tenantId
+          )
+        );
+
+      allow delete: if isValidCodeKey(codeKey) && isActiveTenantOwner(existing().tenantId);
+    }
+
+    // Direct UID -> Tenant Membership Lookup for Treasurer Accounts
+    match /userMemberships/{uid} {
+      allow get: if isValidId(uid) && (isSeller() || (isSignedIn() && request.auth.uid == uid));
+      allow list: if isSeller();
+
+      allow create: if isSignedIn() &&
+        isValidId(uid) &&
+        request.auth.uid == uid &&
+        isValidUserMembership(incoming()) &&
+        incoming().uid == uid &&
+        incoming().role == 'treasurer' &&
+        incoming().status == 'active' &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/treasurerInvites/$(incoming().inviteCode)) &&
+        get(/databases/$(database)/documents/treasurerInvites/$(incoming().inviteCode)).data.status == 'unused' &&
+        get(/databases/$(database)/documents/treasurerInvites/$(incoming().inviteCode)).data.tenantId == incoming().tenantId &&
+        getAfter(/databases/$(database)/documents/treasurerInvites/$(incoming().inviteCode)).data.status == 'used' &&
+        getAfter(/databases/$(database)/documents/treasurerInvites/$(incoming().inviteCode)).data.claimedByUid == uid;
+
+      allow update: if isSignedIn() &&
+        isValidId(uid) &&
+        isValidUserMembership(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().role == existing().role &&
+        incoming().inviteCode == existing().inviteCode &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'displayName', 'updatedAt']) &&
+        isActiveTenantOwner(existing().tenantId);
+
+      allow delete: if isValidId(uid) && isActiveTenantOwner(existing().tenantId);
+    }
+
     // Buyer Tenant Workspaces
     match /tenants/{tenantId} {
       allow get: if isValidId(tenantId) && (
-        isSeller() || (isSignedIn() && existing().ownerUid == request.auth.uid)
+        isSeller() || (isSignedIn() && existing().ownerUid == request.auth.uid) ||
+        isActiveTenantTreasurer(tenantId)
       );
       allow list: if isSeller() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
 
@@ -317,7 +545,7 @@ service cloud.firestore {
             incoming().status == 'active' &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'activePeriode', 'periodes',
-              'fineConfig', 'tariffConfig', 'adminFeeConfig', 'updatedAt'
+              'fineConfig', 'tariffConfig', 'adminFeeConfig', 'organizationProfile', 'updatedAt'
             ])
           )
         );
@@ -326,8 +554,8 @@ service cloud.firestore {
 
       // Monthly Periods
       match /periods/{periodId} {
-        allow get: if isValidId(tenantId) && isValidId(periodId) && isActiveTenantOwner(tenantId);
-        allow list: if isActiveTenantOwner(tenantId) && resource.data.tenantId == tenantId;
+        allow get: if isValidId(tenantId) && isValidId(periodId) && isActiveTenantStaff(tenantId);
+        allow list: if isActiveTenantStaff(tenantId) && resource.data.tenantId == tenantId;
         allow create: if isValidId(tenantId) && isValidId(periodId) &&
           isValidTenantPeriod(incoming()) &&
           incoming().tenantId == tenantId &&
@@ -345,8 +573,8 @@ service cloud.firestore {
 
         // Meter Row Chunks (max 100 rows per chunk)
         match /chunks/{chunkId} {
-          allow get: if isValidId(tenantId) && isValidId(periodId) && isValidId(chunkId) && isActiveTenantOwner(tenantId);
-          allow list: if isActiveTenantOwner(tenantId) && resource.data.tenantId == tenantId && resource.data.periodId == periodId;
+          allow get: if isValidId(tenantId) && isValidId(periodId) && isValidId(chunkId) && isActiveTenantStaff(tenantId);
+          allow list: if isActiveTenantStaff(tenantId) && resource.data.tenantId == tenantId && resource.data.periodId == periodId;
           allow create: if isValidId(tenantId) && isValidId(periodId) && isValidId(chunkId) &&
             isValidTenantPeriodChunk(incoming()) &&
             incoming().tenantId == tenantId &&
@@ -359,11 +587,104 @@ service cloud.firestore {
             incoming().tenantId == existing().tenantId &&
             incoming().periodId == existing().periodId &&
             incoming().chunkId == existing().chunkId &&
-            incoming().updatedAt == request.time &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['chunkIndex', 'rows', 'updatedAt']) &&
-            isActiveTenantOwner(tenantId);
+            incoming().updatedAt == request.time && (
+              (
+                isActiveTenantOwner(tenantId) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['chunkIndex', 'rows', 'updatedAt'])
+              ) || (
+                // Treasurer can update existing row payment statuses without adding/deleting rows
+                isActiveTenantTreasurer(tenantId) &&
+                incoming().rows.size() == existing().rows.size() &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['rows', 'updatedAt'])
+              )
+            );
           allow delete: if isValidId(tenantId) && isValidId(periodId) && isValidId(chunkId) && isActiveTenantOwner(tenantId);
         }
+      }
+
+      // Authorized Treasurer Members
+      match /members/{uid} {
+        allow get: if isValidId(tenantId) && isValidId(uid) && (
+          isActiveTenantOwner(tenantId) || (isSignedIn() && request.auth.uid == uid)
+        );
+        allow list: if isActiveTenantOwner(tenantId) && resource.data.tenantId == tenantId;
+
+        allow create: if isSignedIn() &&
+          isValidId(tenantId) &&
+          isValidId(uid) &&
+          request.auth.uid == uid &&
+          isValidTenantMember(incoming()) &&
+          incoming().tenantId == tenantId &&
+          incoming().uid == uid &&
+          incoming().role == 'treasurer' &&
+          incoming().status == 'active' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/treasurerInvites/$(incoming().inviteCode)) &&
+          get(/databases/$(database)/documents/treasurerInvites/$(incoming().inviteCode)).data.status == 'unused' &&
+          get(/databases/$(database)/documents/treasurerInvites/$(incoming().inviteCode)).data.tenantId == tenantId &&
+          getAfter(/databases/$(database)/documents/treasurerInvites/$(incoming().inviteCode)).data.status == 'used' &&
+          getAfter(/databases/$(database)/documents/treasurerInvites/$(incoming().inviteCode)).data.claimedByUid == uid;
+
+        allow update: if isValidId(tenantId) &&
+          isValidId(uid) &&
+          isValidTenantMember(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().email == existing().email &&
+          incoming().role == existing().role &&
+          incoming().inviteCode == existing().inviteCode &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'displayName', 'updatedAt']) &&
+          isActiveTenantOwner(tenantId);
+
+        allow delete: if isValidId(tenantId) && isValidId(uid) && isActiveTenantOwner(tenantId);
+      }
+
+      // Cash Book Settings (opening balance & categories)
+      match /cashConfig/{configId} {
+        allow get: if isValidId(tenantId) && isValidId(configId) && isActiveTenantStaff(tenantId);
+        allow list: if isActiveTenantStaff(tenantId) && resource.data.tenantId == tenantId;
+        allow create: if isValidId(tenantId) && isValidId(configId) &&
+          isValidCashConfig(incoming()) &&
+          incoming().tenantId == tenantId &&
+          incoming().updatedAt == request.time &&
+          isActiveTenantStaff(tenantId);
+        allow update: if isValidId(tenantId) && isValidId(configId) &&
+          isValidCashConfig(incoming()) &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'openingBalance', 'openingBalanceDate', 'incomeCategories', 'expenseCategories', 'updatedAt'
+          ]) &&
+          isActiveTenantStaff(tenantId);
+        allow delete: if false;
+      }
+
+      // Cash Book Daily Entries (private, never mirrored to publicTenants)
+      match /cashEntries/{entryId} {
+        allow get: if isValidId(tenantId) && isValidId(entryId) && isActiveTenantStaff(tenantId);
+        allow list: if isActiveTenantStaff(tenantId) && resource.data.tenantId == tenantId;
+        allow create: if isValidId(tenantId) && isValidId(entryId) &&
+          isValidCashEntry(incoming()) &&
+          incoming().tenantId == tenantId &&
+          incoming().entryId == entryId &&
+          incoming().updatedAt == request.time &&
+          isActiveTenantStaff(tenantId);
+        allow update: if isValidId(tenantId) && isValidId(entryId) &&
+          isValidCashEntry(incoming()) &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().entryId == existing().entryId &&
+          incoming().createdAtMs == existing().createdAtMs &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'receiptNo', 'date', 'periode', 'type', 'category', 'amount',
+            'description', 'counterparty', 'method', 'source', 'sourceRef',
+            'status', 'voidReason', 'recordedBy', 'recordedRole', 'updatedAtMs', 'updatedAt'
+          ]) &&
+          isActiveTenantStaff(tenantId);
+        allow delete: if isValidId(tenantId) && isValidId(entryId) && isActiveTenantOwner(tenantId);
       }
     }
 
@@ -396,7 +717,7 @@ service cloud.firestore {
             isSeller() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'villageName', 'spreadsheetTitle', 'activePeriode',
-              'totalCustomers', 'chunkCount', 'updatedAt'
+              'totalCustomers', 'chunkCount', 'organizationProfile', 'updatedAt'
             ])
           ) || (
             incoming().status == 'active' &&
@@ -406,7 +727,7 @@ service cloud.firestore {
             get(/databases/$(database)/documents/tenants/$(existing().tenantId)).data.slug == tenantSlug &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'villageName', 'spreadsheetTitle', 'activePeriode',
-              'totalCustomers', 'chunkCount', 'status', 'updatedAt'
+              'totalCustomers', 'chunkCount', 'status', 'organizationProfile', 'updatedAt'
             ])
           )
         );

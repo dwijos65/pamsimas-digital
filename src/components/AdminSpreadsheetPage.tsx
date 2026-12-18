@@ -4,6 +4,7 @@ import {
   AlertCircle,
   AlertTriangle,
   Banknote,
+  Building2,
   CalendarClock,
   CalendarDays,
   Check,
@@ -34,6 +35,7 @@ import type {
   FineConfig,
   FineStartTiming,
   MeterRecord,
+  OrganizationProfile,
   PaymentStatus,
   SandboxDataset,
 } from '../types/meter';
@@ -70,6 +72,7 @@ import {
 } from '../services/googleAuth';
 import {
   publishTenantPublicBills,
+  sanitizeOrganizationProfile,
   type TenantProfile,
 } from '../services/tenantCloud';
 import { AdminAccessModal } from './AdminAccessModal';
@@ -137,6 +140,8 @@ interface AdminSpreadsheetPageProps {
   onGoToCustomer: () => void;
   onSignOut: () => Promise<void>;
   onAuthConfigUpdated?: () => void;
+  onBillPaid?: (row: ComputedMeterRow, periodeName: string) => void;
+  onBillUnpaid?: (noMeter: string, periodeName: string) => void;
 }
 
 export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
@@ -157,6 +162,8 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   onGoToCustomer,
   onSignOut,
   onAuthConfigUpdated,
+  onBillPaid,
+  onBillUnpaid,
 }) => {
   const [waModalState, setWaModalState] = useState<{
     isOpen: boolean;
@@ -274,6 +281,62 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   const [newCustStandMeter, setNewCustStandMeter] = useState('0');
   const [addCustomerError, setAddCustomerError] = useState<string | null>(null);
   const [addCustomerNotice, setAddCustomerNotice] = useState<string | null>(null);
+
+  // Organization Profile Modal (4 fields: Nama Paguyuban, Alamat, WA Pengurus, Nama Bendahara)
+  const [showOrgModal, setShowOrgModal] = useState(false);
+  const [orgDraftName, setOrgDraftName] = useState('');
+  const [orgDraftAddress, setOrgDraftAddress] = useState('');
+  const [orgDraftAdminWa, setOrgDraftAdminWa] = useState('');
+  const [orgDraftTreasurerName, setOrgDraftTreasurerName] = useState('');
+  const [orgModalError, setOrgModalError] = useState<string | null>(null);
+
+  const activeOrgProfile = useMemo<OrganizationProfile>(() => {
+    const wbOrg = workbook?.organizationProfile;
+    const tenantOrg = tenant?.organizationProfile;
+    return sanitizeOrganizationProfile({
+      name: wbOrg?.name || tenantOrg?.name || tenant?.name || '',
+      address: wbOrg?.address || tenantOrg?.address || '',
+      adminWa: wbOrg?.adminWa || tenantOrg?.adminWa || '',
+      treasurerName: wbOrg?.treasurerName || tenantOrg?.treasurerName || '',
+    });
+  }, [workbook?.organizationProfile, tenant?.organizationProfile, tenant?.name]);
+
+  const openOrgModal = () => {
+    setOrgDraftName(activeOrgProfile.name);
+    setOrgDraftAddress(activeOrgProfile.address);
+    setOrgDraftAdminWa(activeOrgProfile.adminWa);
+    setOrgDraftTreasurerName(activeOrgProfile.treasurerName);
+    setOrgModalError(null);
+    setShowOrgModal(true);
+  };
+
+  const handleSaveOrgProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = sanitizeOrganizationProfile({
+      name: orgDraftName,
+      address: orgDraftAddress,
+      adminWa: orgDraftAdminWa,
+      treasurerName: orgDraftTreasurerName,
+    });
+    if (!cleaned.name || cleaned.name.length < 2) {
+      setOrgModalError('Nama Paguyuban wajib diisi (minimal 2 karakter).');
+      return;
+    }
+    setOrgModalError(null);
+    onUpdateWorkbook((prev) =>
+      prev
+        ? {
+            ...prev,
+            organizationProfile: cleaned,
+          }
+        : prev
+    );
+    setShowOrgModal(false);
+    setStatusBanner({
+      type: 'success',
+      text: `Data paguyuban "${cleaned.name}" berhasil disimpan dan otomatis tercantum di struk & pesan WA. Klik "Bagikan ke Pelanggan" agar link warga ikut diperbarui.`,
+    });
+  };
 
   const gridContainerRef = useRef<HTMLDivElement>(null);
   const csvFileInputRef = useRef<HTMLInputElement>(null);
@@ -404,6 +467,28 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     field: keyof MeterRecord,
     value: string | number | null
   ) => {
+    const prevRow = rows.find((r) => r.sheetRowNumber === sheetRowNumber);
+    let nextComputedForCash: ComputedMeterRow | null = null;
+    let shouldVoidCash = false;
+
+    if (prevRow && workbook) {
+      const nextDraft: MeterRecord = { ...prevRow, [field]: value };
+      if (field === 'meterAkhir' && value === null) {
+        nextDraft.status = 'Belum Lunas';
+      }
+      if (nextDraft.status === 'Lunas' && prevRow.status !== 'Lunas') {
+        nextComputedForCash = computeMeterRow(
+          nextDraft,
+          false,
+          activeTariff,
+          activeFineConfig,
+          activeAdminFeeConfig
+        );
+      } else if (nextDraft.status === 'Belum Lunas' && prevRow.status === 'Lunas') {
+        shouldVoidCash = true;
+      }
+    }
+
     updateWorkbookRows((prevRows) =>
       prevRows.map((row) => {
         if (row.sheetRowNumber !== sheetRowNumber) return row;
@@ -414,6 +499,12 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
         return nextRow;
       })
     );
+
+    if (nextComputedForCash && workbook && onBillPaid) {
+      onBillPaid(nextComputedForCash, activePeriode);
+    } else if (shouldVoidCash && prevRow && workbook && onBillUnpaid) {
+      onBillUnpaid(prevRow.noMeter, activePeriode);
+    }
   };
 
   const openAddCustomerModal = () => {
@@ -844,6 +935,16 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     updateWorkbookRows((prevRows) =>
       prevRows.map((r) => (r.sheetRowNumber === sheetRowNumber ? updatedRecord : r))
     );
+    if (onBillPaid) {
+      const computed = computeMeterRow(
+        updatedRecord,
+        false,
+        activeTariff,
+        activeFineConfig,
+        activeAdminFeeConfig
+      );
+      onBillPaid(computed, activePeriode);
+    }
     setStatusBanner({
       type: 'success',
       text: `Pembayaran ${updatedRecord.nama || updatedRecord.noMeter} ditandai Lunas.`,
@@ -1404,6 +1505,152 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     </div>
   ) : null;
 
+  const orgProfileModal = showOrgModal ? (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="org-profile-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 backdrop-blur-xs sm:p-4"
+    >
+      <div className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white">
+              <Building2 className="h-4 w-4" />
+            </div>
+            <div>
+              <h2
+                id="org-profile-modal-title"
+                className="text-base font-bold text-slate-900"
+              >
+                Pengaturan Data Paguyuban
+              </h2>
+              <p className="text-xs text-slate-500">
+                Tercantum otomatis di struk, laporan, dan pesan WhatsApp
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowOrgModal(false)}
+            aria-label="Tutup pengaturan data paguyuban"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <form
+          onSubmit={handleSaveOrgProfile}
+          className="flex flex-1 flex-col overflow-y-auto p-5"
+        >
+          <div className="space-y-3.5">
+            <div>
+              <label
+                htmlFor="org-profile-name"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Nama Paguyuban <span className="text-red-600">*</span>
+              </label>
+              <input
+                id="org-profile-name"
+                type="text"
+                value={orgDraftName}
+                onChange={(e) => setOrgDraftName(e.target.value)}
+                placeholder="Contoh: Pamsimas Tirta Mandiri"
+                maxLength={120}
+                required
+                autoFocus
+                className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="org-profile-address"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Alamat
+              </label>
+              <textarea
+                id="org-profile-address"
+                rows={2}
+                value={orgDraftAddress}
+                onChange={(e) => setOrgDraftAddress(e.target.value)}
+                placeholder="Contoh: Ds. Sukamandi RT 02 / RW 01, Kec. Ciasem"
+                maxLength={200}
+                className="mt-1 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="org-profile-wa"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Nomor WA Pengurus
+              </label>
+              <input
+                id="org-profile-wa"
+                type="tel"
+                value={orgDraftAdminWa}
+                onChange={(e) => setOrgDraftAdminWa(e.target.value)}
+                placeholder="Contoh: 081234567890"
+                maxLength={40}
+                className="font-mono-num mt-1 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="org-profile-treasurer"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Nama Bendahara
+              </label>
+              <input
+                id="org-profile-treasurer"
+                type="text"
+                value={orgDraftTreasurerName}
+                onChange={(e) => setOrgDraftTreasurerName(e.target.value)}
+                placeholder="Contoh: Ibu Siti Aminah"
+                maxLength={120}
+                className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            {orgModalError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-900"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
+                <span>{orgModalError}</span>
+              </div>
+            )}
+          </div>
+
+          <div className="mt-5 flex items-center justify-end gap-2 border-t border-slate-100 pt-4">
+            <button
+              type="button"
+              onClick={() => setShowOrgModal(false)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-bold text-white hover:bg-blue-800 whitespace-nowrap"
+            >
+              <Check className="h-3.5 w-3.5" />
+              <span>Simpan Data Paguyuban</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  ) : null;
+
   // 1. No Workbook Loaded Yet -> Simple Start Screen
   if (!workbook) {
     return (
@@ -1617,7 +1864,8 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       <FieldModePage
         rows={computedRows}
         workspaceTitle={workbook.title}
-        organizationName={tenant?.name || workbook.title}
+        organizationName={activeOrgProfile.name || tenant?.name || workbook.title}
+        organizationProfile={activeOrgProfile}
         activePeriode={activePeriode}
         isSandboxMode={true}
         sandboxData={workbook}
@@ -1678,7 +1926,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
             </div>
             {tenant && (
               <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                <span>Wilayah: {tenant.name}</span>
+                <span>Wilayah: {activeOrgProfile.name || tenant.name}</span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono-num">?desa={tenant.slug}</span>
                 <span aria-hidden="true">·</span>
@@ -1706,27 +1954,39 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
               Klik tombol bagikan ke pelanggan untuk meng update data
             </span>
             {/* Baris 1: Aksi Utama */}
-            <div className="flex flex-col gap-1.5 sm:flex-row">
+            <button
+              type="button"
+              onClick={handlePublishPublic}
+              disabled={rows.length === 0 || isPublishing}
+              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+            >
+              <Globe className="h-4 w-4 shrink-0" />
+              <span>{isPublishing ? 'Membagikan...' : 'Bagikan ke Pelanggan'}</span>
+            </button>
+
+            {/* Baris 2: Data Paguyuban & Google Sheets (berdampingan sejajar) */}
+            <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
-                onClick={handlePublishPublic}
-                disabled={rows.length === 0 || isPublishing}
-                className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+                onClick={openOrgModal}
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] sm:text-xs font-bold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
               >
-                <Globe className="h-4 w-4 shrink-0" />
-                <span>{isPublishing ? 'Membagikan...' : 'Bagikan ke Pelanggan'}</span>
+                <Building2 className="h-3.5 w-3.5 shrink-0 text-slate-700" />
+                <span>Data Paguyuban</span>
               </button>
 
               {linkedSheet && googleToken ? (
-                <div className="flex items-center gap-1.5">
+                <div className="flex min-w-0 items-center gap-1">
                   <button
                     type="button"
                     onClick={() => handleSyncWorkbookToSheet(activePeriode)}
                     disabled={rows.length === 0 || isSheetBusy}
-                    className="inline-flex h-10 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 text-xs sm:text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-60 whitespace-nowrap"
+                    className="inline-flex h-9 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-700 px-2 text-[11px] sm:text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-60 whitespace-nowrap"
                   >
-                    <Cloud className="h-4 w-4 shrink-0" />
-                    <span>{isSheetBusy ? 'Menyimpan...' : 'Simpan ke Sheets'}</span>
+                    <Cloud className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      {isSheetBusy ? 'Menyimpan...' : 'Simpan Sheets'}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -1736,9 +1996,9 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                     }}
                     title="Pengaturan Google Sheets"
                     aria-label="Pengaturan Google Sheets"
-                    className="inline-flex h-10 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
+                    className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 px-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
                   >
-                    <FileSpreadsheet className="h-4 w-4" />
+                    <FileSpreadsheet className="h-3.5 w-3.5" />
                   </button>
                 </div>
               ) : (
@@ -1748,15 +2008,15 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                     setSheetActionError(null);
                     setShowGoogleSheetsModal(true);
                   }}
-                  className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 text-xs sm:text-sm font-bold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
+                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] sm:text-xs font-bold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
                 >
-                  <Cloud className="h-4 w-4 shrink-0" />
+                  <Cloud className="h-3.5 w-3.5 shrink-0" />
                   <span>{linkedSheet ? 'Sinkronkan Sheets' : 'Google Sheets'}</span>
                 </button>
               )}
             </div>
 
-            {/* Baris 2: Laporan & Excel */}
+            {/* Baris 3: Laporan & Excel */}
             <div className="grid grid-cols-3 gap-1.5">
               <button
                 type="button"
@@ -1796,7 +2056,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
               </button>
             </div>
 
-            {/* Baris 3: Navigasi & Akun */}
+            {/* Baris 4: Navigasi & Akun */}
             <div className="grid grid-cols-3 gap-1.5">
               <button
                 type="button"
@@ -2918,7 +3178,8 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
         }
         allRows={computedRows}
         sheetTitle={workbook.title}
-        organizationName={tenant?.name || workbook.title}
+        organizationName={activeOrgProfile.name || tenant?.name || workbook.title}
+        organizationProfile={activeOrgProfile}
         onUpdatePhone={(sheetRowNumber, phone) =>
           updateCell(sheetRowNumber, 'noWa', phone)
         }
@@ -2938,7 +3199,8 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
         }
         allRows={computedRows.filter((r) => r.nama || r.isRecorded)}
         sourceTitle={workbook.title}
-        organizationName={tenant?.name || workbook.title}
+        organizationName={activeOrgProfile.name || tenant?.name || workbook.title}
+        organizationProfile={activeOrgProfile}
         onSelectRow={(selected) => setReceiptRow(selected)}
         onClose={() => setReceiptRow(null)}
       />
@@ -2970,6 +3232,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       />
 
       {addCustomerModal}
+      {orgProfileModal}
 
       <AdminAccessModal
         isOpen={showAdminAccessModal}
