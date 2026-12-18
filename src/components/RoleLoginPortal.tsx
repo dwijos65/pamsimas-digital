@@ -17,6 +17,7 @@ import {
   checkActivationCode,
   CODE_KEY_MAX,
   normalizeActivationCode,
+  sendBuyerPasscodeResetEmail,
   type ActivationCodeCheckResult,
   type PublicTenantHeader,
 } from '../services/tenantCloud';
@@ -80,6 +81,13 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
   const [showBuyerPasscode, setShowBuyerPasscode] = useState(false);
   const [activationError, setActivationError] = useState<string | null>(null);
   const [isActivating, setIsActivating] = useState(false);
+
+  // Forgot Passcode state
+  const [showResetForm, setShowResetForm] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
+  const [isSendingReset, setIsSendingReset] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetSuccess, setResetSuccess] = useState<string | null>(null);
 
   // Support deep link ?aktivasi=CODE
   useEffect(() => {
@@ -146,6 +154,32 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
       );
     } finally {
       setIsPasscodeLoading(false);
+    }
+  };
+
+  const handleResetPasscodeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setResetError(null);
+    setResetSuccess(null);
+    const trimmed = resetEmail.trim();
+    if (!trimmed || !trimmed.includes('@')) {
+      setResetError('Masukkan alamat Email Admin yang valid.');
+      return;
+    }
+    setIsSendingReset(true);
+    try {
+      await sendBuyerPasscodeResetEmail(trimmed);
+      setResetSuccess(
+        `Jika ${trimmed} terdaftar dan aktif, link atur ulang passcode sudah dikirim. Cek kotak masuk atau folder Spam Anda.`
+      );
+    } catch (err) {
+      setResetError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal mengirim email atur ulang passcode.'
+      );
+    } finally {
+      setIsSendingReset(false);
     }
   };
 
@@ -347,6 +381,9 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                   onClick={() => {
                     setAdminMode('login');
                     setActivationError(null);
+                    setShowResetForm(false);
+                    setResetError(null);
+                    setResetSuccess(null);
                     onClearErrors?.();
                   }}
                   className={`rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
@@ -362,6 +399,9 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                   onClick={() => {
                     setAdminMode('activate');
                     setAdminPasscodeError(null);
+                    setShowResetForm(false);
+                    setResetError(null);
+                    setResetSuccess(null);
                     onClearErrors?.();
                   }}
                   className={`rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
@@ -376,84 +416,165 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
             </div>
 
             {adminMode === 'login' ? (
-              <form onSubmit={handlePasscodeSubmit} className="mt-3 space-y-2">
-                {authConfig?.canClaimAdminPasscode && (
-                  <p className="text-xs text-blue-800">
-                    Buat Email &amp; Passcode baru (min. 6 karakter).
+              showResetForm ? (
+                <form onSubmit={handleResetPasscodeSubmit} className="mt-3 space-y-2.5">
+                  <p className="text-xs leading-relaxed text-slate-600">
+                    Masukkan Email Admin aktif yang dipakai saat aktivasi. Kami akan mengirim tautan atur ulang passcode ke email tersebut.
                   </p>
-                )}
 
-                <div className="relative">
-                  <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    id="portal-admin-email"
-                    type="email"
-                    aria-label="Email Admin"
-                    value={adminEmail}
-                    onChange={(e) => setAdminEmail(e.target.value)}
-                    placeholder="Email Admin"
-                    autoComplete="email"
-                    required
-                    className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
-                  />
-                </div>
+                  <div className="relative">
+                    <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      id="portal-reset-email"
+                      type="email"
+                      aria-label="Email Admin untuk reset passcode"
+                      value={resetEmail}
+                      onChange={(e) => setResetEmail(e.target.value)}
+                      placeholder="Email Admin aktif Anda"
+                      autoComplete="email"
+                      required
+                      className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
+                    />
+                  </div>
 
-                <div className="relative">
-                  <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    id="portal-admin-passcode"
-                    type={showPasscode ? 'text' : 'password'}
-                    aria-label="Passcode Admin"
-                    value={adminPasscode}
-                    onChange={(e) => setAdminPasscode(e.target.value)}
-                    placeholder={
-                      authConfig?.canClaimAdminPasscode
-                        ? 'Buat Passcode (min. 6)'
-                        : 'Passcode'
-                    }
-                    autoComplete={
-                      authConfig?.canClaimAdminPasscode
-                        ? 'new-password'
-                        : 'current-password'
-                    }
-                    required
-                    className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
-                  />
+                  {resetError && (
+                    <p role="alert" className="text-xs font-medium text-red-700">
+                      {resetError}
+                    </p>
+                  )}
+
+                  {resetSuccess && (
+                    <p
+                      role="status"
+                      className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs leading-relaxed text-emerald-900"
+                    >
+                      {resetSuccess}
+                    </p>
+                  )}
+
+                  <div className="flex flex-col gap-2 pt-0.5">
+                    <button
+                      type="submit"
+                      disabled={isSendingReset}
+                      className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-sm font-bold text-white transition-colors hover:bg-blue-800 disabled:opacity-60"
+                    >
+                      <Mail className="h-4 w-4" />
+                      <span>
+                        {isSendingReset ? 'Mengirim Link...' : 'Kirim Link Reset Passcode'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowResetForm(false);
+                        setResetError(null);
+                        setResetSuccess(null);
+                      }}
+                      className="inline-flex h-9 w-full items-center justify-center text-xs font-semibold text-slate-600 hover:text-slate-900"
+                    >
+                      Kembali ke Masuk Admin
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <form onSubmit={handlePasscodeSubmit} className="mt-3 space-y-2">
+                  {authConfig?.canClaimAdminPasscode && (
+                    <p className="text-xs text-blue-800">
+                      Buat Email &amp; Passcode baru (min. 6 karakter).
+                    </p>
+                  )}
+
+                  <div className="relative">
+                    <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      id="portal-admin-email"
+                      type="email"
+                      aria-label="Email Admin"
+                      value={adminEmail}
+                      onChange={(e) => setAdminEmail(e.target.value)}
+                      placeholder="Email Admin"
+                      autoComplete="email"
+                      required
+                      className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="relative">
+                    <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      id="portal-admin-passcode"
+                      type={showPasscode ? 'text' : 'password'}
+                      aria-label="Passcode Admin"
+                      value={adminPasscode}
+                      onChange={(e) => setAdminPasscode(e.target.value)}
+                      placeholder={
+                        authConfig?.canClaimAdminPasscode
+                          ? 'Buat Passcode (min. 6)'
+                          : 'Passcode'
+                      }
+                      autoComplete={
+                        authConfig?.canClaimAdminPasscode
+                          ? 'new-password'
+                          : 'current-password'
+                      }
+                      required
+                      className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPasscode((v) => !v)}
+                      aria-label={showPasscode ? 'Sembunyikan passcode' : 'Lihat passcode'}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 hover:text-slate-700"
+                    >
+                      {showPasscode ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+
+                  {!authConfig?.canClaimAdminPasscode && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResetEmail(adminEmail.trim());
+                          setResetError(null);
+                          setResetSuccess(null);
+                          setAdminPasscodeError(null);
+                          onClearErrors?.();
+                          setShowResetForm(true);
+                        }}
+                        className="text-xs font-semibold text-blue-700 hover:text-blue-800 hover:underline"
+                      >
+                        Lupa passcode?
+                      </button>
+                    </div>
+                  )}
+
+                  {(adminPasscodeError || roleError) && (
+                    <p role="alert" className="text-xs font-medium text-red-700">
+                      {adminPasscodeError || roleError}
+                    </p>
+                  )}
+
                   <button
-                    type="button"
-                    onClick={() => setShowPasscode((v) => !v)}
-                    aria-label={showPasscode ? 'Sembunyikan passcode' : 'Lihat passcode'}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 hover:text-slate-700"
+                    type="submit"
+                    disabled={isPasscodeLoading}
+                    className="mt-1 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 text-sm font-bold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:opacity-60 whitespace-nowrap"
                   >
-                    {showPasscode ? (
-                      <EyeOff className="h-4 w-4" />
-                    ) : (
-                      <Eye className="h-4 w-4" />
-                    )}
+                    <ShieldCheck className="h-4 w-4" />
+                    <span>
+                      {isPasscodeLoading
+                        ? 'Memproses...'
+                        : authConfig?.canClaimAdminPasscode
+                        ? 'Buat & Masuk Admin'
+                        : 'Masuk Admin'}
+                    </span>
                   </button>
-                </div>
-
-                {(adminPasscodeError || roleError) && (
-                  <p role="alert" className="text-xs font-medium text-red-700">
-                    {adminPasscodeError || roleError}
-                  </p>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={isPasscodeLoading}
-                  className="mt-1 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 text-sm font-bold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:opacity-60 whitespace-nowrap"
-                >
-                  <ShieldCheck className="h-4 w-4" />
-                  <span>
-                    {isPasscodeLoading
-                      ? 'Memproses...'
-                      : authConfig?.canClaimAdminPasscode
-                      ? 'Buat & Masuk Admin'
-                      : 'Masuk Admin'}
-                  </span>
-                </button>
-              </form>
+                </form>
+              )
             ) : (
               <form onSubmit={handleActivateSubmit} className="mt-3 space-y-2">
                 <p className="text-[11px] leading-snug text-slate-500">
@@ -510,19 +631,24 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                   </div>
                 )}
 
-                <div className="relative">
-                  <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    id="portal-buyer-email"
-                    type="email"
-                    aria-label="Buat Email Admin"
-                    value={buyerEmail}
-                    onChange={(e) => setBuyerEmail(e.target.value)}
-                    placeholder="Buat Email Admin"
-                    autoComplete="email"
-                    required
-                    className="h-10 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
-                  />
+                <div>
+                  <div className="relative">
+                    <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      id="portal-buyer-email"
+                      type="email"
+                      aria-label="Buat Email Admin"
+                      value={buyerEmail}
+                      onChange={(e) => setBuyerEmail(e.target.value)}
+                      placeholder="Email Admin aktif (mis. desa@gmail.com)"
+                      autoComplete="email"
+                      required
+                      className="h-10 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Disarankan memakai email aktif agar bisa atur ulang passcode lewat fitur Lupa passcode.
+                  </p>
                 </div>
 
                 <div className="relative">

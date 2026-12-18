@@ -15,6 +15,7 @@ import {
   createUserWithEmailAndPassword as firebaseCreateUserWithEmailAndPassword,
   GoogleAuthProvider as FirebaseGoogleAuthProvider,
   sendEmailVerification as firebaseSendEmailVerification,
+  sendPasswordResetEmail as firebaseSendPasswordResetEmail,
   signInWithEmailAndPassword as firebaseSignInWithEmailAndPassword,
   signInWithPopup as firebaseSignInWithPopup,
   type User as FirebaseUser,
@@ -615,6 +616,21 @@ export async function loginBuyerWithFirebase(
 
   const tenant = await loadOwnedTenant(credUser.uid);
   return { user: credUser, tenant };
+}
+
+export async function sendBuyerPasscodeResetEmail(email: string): Promise<void> {
+  const cleanEmail = email.trim().toLowerCase().slice(0, EMAIL_MAX);
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    throw new Error('Masukkan alamat Email Admin yang valid terlebih dahulu.');
+  }
+  try {
+    await firebaseSendPasswordResetEmail(auth, cleanEmail);
+  } catch (err) {
+    throw mapFirebaseAuthError(
+      err,
+      'Gagal mengirim email atur ulang passcode. Periksa alamat email lalu coba lagi.'
+    );
+  }
 }
 
 export async function loadOwnedTenant(uid: string): Promise<TenantProfile | null> {
