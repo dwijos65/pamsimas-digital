@@ -26,6 +26,7 @@ import {
   SlidersHorizontal,
   Trash2,
   Upload,
+  UserPlus,
   X,
 } from 'lucide-react';
 import type {
@@ -44,6 +45,7 @@ import {
   DEFAULT_ADMIN_FEE_CONFIG,
   DEFAULT_FINE_CONFIG,
   DEFAULT_TIER_TARIFF,
+  downloadCustomerTemplateExcel,
   exportRowsToExcel,
   formatIndonesianDate,
   formatNumber,
@@ -264,6 +266,15 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   const [draftFineDay, setDraftFineDay] = useState<number>(1);
   const [editingDraft, setEditingDraft] = useState<MeterRecord | null>(null);
 
+  // Add Customer Modal (4 fields: Nama, Nomor WA, Alamat, Stand Meter Terakhir)
+  const [showAddCustomerModal, setShowAddCustomerModal] = useState(false);
+  const [newCustNama, setNewCustNama] = useState('');
+  const [newCustWa, setNewCustWa] = useState('');
+  const [newCustAlamat, setNewCustAlamat] = useState('');
+  const [newCustStandMeter, setNewCustStandMeter] = useState('0');
+  const [addCustomerError, setAddCustomerError] = useState<string | null>(null);
+  const [addCustomerNotice, setAddCustomerNotice] = useState<string | null>(null);
+
   const gridContainerRef = useRef<HTMLDivElement>(null);
   const csvFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -405,18 +416,79 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     );
   };
 
-  const handleAddRow = () => {
+  const openAddCustomerModal = () => {
+    setNewCustNama('');
+    setNewCustWa('');
+    setNewCustAlamat('');
+    setNewCustStandMeter('0');
+    setAddCustomerError(null);
+    setAddCustomerNotice(null);
+    setShowAddCustomerModal(true);
+  };
+
+  const handleSubmitNewCustomer = (keepOpen: boolean) => {
+    const nama = newCustNama.trim();
+    if (!nama) {
+      setAddCustomerError('Nama pelanggan wajib diisi.');
+      return;
+    }
+
+    const parsedStand = Number(newCustStandMeter);
+    if (!Number.isFinite(parsedStand) || parsedStand < 0) {
+      setAddCustomerError('Stand meter terakhir harus berupa angka 0 atau lebih.');
+      return;
+    }
+
+    const standMeter = Math.floor(parsedStand);
+    const noWa = newCustWa.trim();
+    const alamat = newCustAlamat.trim();
+
+    if (!workbook) {
+      const noMeter = 'TTM-001';
+      const firstRow: MeterRecord = {
+        sheetRowNumber: 2,
+        no: 1,
+        noMeter,
+        nama,
+        alamat,
+        noWa,
+        meterAwal: standMeter,
+        meterAkhir: null,
+        harga: defaultPrice,
+        telatBulan: 0,
+        status: 'Belum Lunas',
+        periode: defaultPeriode,
+      };
+      onImportRows(newTitle, defaultPeriode, [firstRow]);
+      if (keepOpen) {
+        setNewCustNama('');
+        setNewCustWa('');
+        setNewCustAlamat('');
+        setNewCustStandMeter('0');
+        setAddCustomerError(null);
+        setAddCustomerNotice(`Pelanggan "${nama}" (${noMeter}) berhasil ditambahkan.`);
+      } else {
+        setShowAddCustomerModal(false);
+        setStatusBanner({
+          type: 'success',
+          text: `Pelanggan "${nama}" (${noMeter}) berhasil ditambahkan ke ruang kerja.`,
+        });
+      }
+      return;
+    }
+
     const nextNo = rows.length > 0 ? Math.max(...rows.map((r) => r.no)) + 1 : 1;
     const nextSheetRow =
       rows.length > 0 ? Math.max(...rows.map((r) => r.sheetRowNumber)) + 1 : 2;
+    const noMeter = `TTM-${String(nextNo).padStart(3, '0')}`;
     const newRow: MeterRecord = {
       sheetRowNumber: nextSheetRow,
       no: nextNo,
-      noMeter: `TTM-${String(nextNo).padStart(3, '0')}`,
-      nama: '',
-      alamat: '',
-      noWa: '',
-      meterAwal: 0,
+      noMeter,
+      nama,
+      alamat,
+      noWa,
+      meterAwal: standMeter,
       meterAkhir: null,
       harga: Number(bulkPriceInput) || defaultPrice,
       telatBulan: 0,
@@ -426,6 +498,25 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     updateWorkbookRows((prevRows) => [...prevRows, newRow]);
     const newTotal = filteredRows.length + 1;
     setCurrentPage(Math.max(1, Math.ceil(newTotal / pageSize)));
+
+    if (keepOpen) {
+      setNewCustNama('');
+      setNewCustWa('');
+      setNewCustAlamat('');
+      setNewCustStandMeter('0');
+      setAddCustomerError(null);
+      setAddCustomerNotice(`Pelanggan "${nama}" (${noMeter}) berhasil ditambahkan.`);
+    } else {
+      setShowAddCustomerModal(false);
+      setStatusBanner({
+        type: 'success',
+        text: `Pelanggan "${nama}" (${noMeter}) berhasil ditambahkan.`,
+      });
+    }
+  };
+
+  const handleAddRow = () => {
+    openAddCustomerModal();
   };
 
   const handleApplyBulkPrice = () => {
@@ -711,8 +802,9 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       }
       const cleanName =
         file.name.replace(/\.(xlsx|xls|csv)$/i, '') || 'Buku Meteran Air';
+      const resolvedTitle = tenant?.name ? `${tenant.name} - Buku Meteran` : cleanName;
       const detectedPeriode = parsed.find((r) => r.periode)?.periode || defaultPeriode;
-      onImportRows(cleanName, detectedPeriode, parsed);
+      onImportRows(resolvedTitle, detectedPeriode, parsed);
       setStatusBanner({
         type: 'success',
         text: `Berhasil memuat ${parsed.length} pelanggan dari file "${file.name}".`,
@@ -1145,10 +1237,177 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     />
   );
 
+  const addCustomerModal = showAddCustomerModal ? (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="add-customer-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 backdrop-blur-xs sm:p-4"
+    >
+      <div className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-700 text-white">
+              <UserPlus className="h-4 w-4" />
+            </div>
+            <div>
+              <h2
+                id="add-customer-modal-title"
+                className="text-base font-bold text-slate-900"
+              >
+                Tambahkan Pelanggan
+              </h2>
+              <p className="text-xs text-slate-500">
+                Isi data pelanggan air baru di bawah ini
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowAddCustomerModal(false)}
+            aria-label="Tutup jendela tambah pelanggan"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleSubmitNewCustomer(false);
+          }}
+          className="flex flex-1 flex-col overflow-y-auto p-5"
+        >
+          <div className="space-y-3.5">
+            <div>
+              <label
+                htmlFor="new-cust-nama"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Nama Pelanggan <span className="text-red-600">*</span>
+              </label>
+              <input
+                id="new-cust-nama"
+                type="text"
+                value={newCustNama}
+                onChange={(e) => setNewCustNama(e.target.value)}
+                placeholder="Contoh: Budi Santoso"
+                required
+                autoFocus
+                className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="new-cust-wa"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Nomor WA
+              </label>
+              <input
+                id="new-cust-wa"
+                type="tel"
+                value={newCustWa}
+                onChange={(e) => setNewCustWa(e.target.value)}
+                placeholder="Contoh: 081234567890"
+                className="font-mono-num mt-1 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="new-cust-alamat"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Alamat
+              </label>
+              <input
+                id="new-cust-alamat"
+                type="text"
+                value={newCustAlamat}
+                onChange={(e) => setNewCustAlamat(e.target.value)}
+                placeholder="Contoh: RT 01 / RW 02 · Dusun Krajan"
+                className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="new-cust-stand"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Stand Meter Terakhir (m³)
+              </label>
+              <input
+                id="new-cust-stand"
+                type="number"
+                min={0}
+                step={1}
+                value={newCustStandMeter}
+                onChange={(e) => setNewCustStandMeter(e.target.value)}
+                placeholder="0"
+                className="font-mono-num mt-1 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm font-bold text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            {addCustomerError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-900"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
+                <span>{addCustomerError}</span>
+              </div>
+            )}
+
+            {addCustomerNotice && (
+              <div
+                role="status"
+                className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-xs text-emerald-900"
+              >
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+                <span>{addCustomerNotice}</span>
+              </div>
+            )}
+          </div>
+
+          <div className="mt-5 flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
+            <button
+              type="button"
+              onClick={() => setShowAddCustomerModal(false)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Tutup
+            </button>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <button
+                type="button"
+                onClick={() => handleSubmitNewCustomer(true)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-bold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Simpan &amp; Tambah Lagi</span>
+              </button>
+              <button
+                type="submit"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-bold text-white hover:bg-blue-800 whitespace-nowrap"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>Simpan Pelanggan</span>
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  ) : null;
+
   // 1. No Workbook Loaded Yet -> Simple Start Screen
   if (!workbook) {
     return (
-      <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
+      <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-10">
         {csvFileInput}
 
         {/* Account Strip */}
@@ -1185,33 +1444,6 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
             )}
             <button
               type="button"
-              onClick={() => {
-                setSheetActionError(null);
-                setShowGoogleSheetsModal(true);
-              }}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 ${
-                linkedSheet && googleToken
-                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                  : 'border-emerald-200 bg-white text-emerald-800 hover:bg-emerald-50'
-              }`}
-            >
-              <Cloud className="h-3.5 w-3.5" />
-              <span>
-                {linkedSheet ? `Google Sheets: ${linkedSheet.title}` : 'Hubungkan Google Sheets'}
-              </span>
-            </button>
-            {!tenant && (
-              <button
-                type="button"
-                onClick={() => setShowAdminAccessModal(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-              >
-                <KeyRound className="h-3.5 w-3.5" />
-                <span>Akses Admin</span>
-              </button>
-            )}
-            <button
-              type="button"
               onClick={onSignOut}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
@@ -1237,138 +1469,97 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
           </div>
         )}
 
-        <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2 items-stretch">
-          {/* Option 1: Buat Daftar 400 Pelanggan */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              onCreateWorkbook(newTitle, defaultPrice, defaultPeriode);
-            }}
-            className="flex flex-col justify-between rounded-2xl border border-blue-200 bg-white p-6 shadow-sm"
-          >
-            <div>
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-700 text-white">
-                  <Plus className="h-5 w-5" />
-                </div>
-                <div>
-                  <h2 className="text-lg font-bold text-slate-900">
-                    Buat Buku Meteran Baru (400 Pelanggan)
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Siap pakai dari TTM-001 s.d. TTM-400 dengan hitungan otomatis
-                  </p>
-                </div>
-              </div>
+        {/* Clean 4-Button Start Screen */}
+        <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-8">
+          <div>
+            <h1 className="text-lg font-bold text-slate-900 sm:text-xl">
+              Mulai Ruang Kerja {tenant?.name ? `· ${tenant.name}` : ''}
+            </h1>
+            <p className="mt-1 text-xs text-slate-500 sm:text-sm">
+              Pilih salah satu cara di bawah ini untuk mengisi daftar pelanggan air Anda.
+            </p>
+          </div>
 
-              <div className="mt-5 space-y-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">
-                    Nama Buku Tagihan
-                  </label>
-                  <input
-                    type="text"
-                    value={newTitle}
-                    onChange={(e) => setNewTitle(e.target.value)}
-                    required
-                    className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Tarif 1–30 m³ (Rp)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={defaultPrice}
-                      onChange={(e) => setDefaultPrice(Number(e.target.value) || 0)}
-                      required
-                      className="font-mono-num mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Tarif ≥31 m³ (Rp)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={tier2Price}
-                      onChange={(e) => setTier2Price(Number(e.target.value) || 0)}
-                      required
-                      className="font-mono-num mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">
-                      Periode / Bulan
-                    </label>
-                    <input
-                      type="text"
-                      value={defaultPeriode}
-                      onChange={(e) => setDefaultPeriode(e.target.value)}
-                      required
-                      className="mt-1.5 w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-
+          <div className="mt-6 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            {/* 1. Download Template Excel */}
             <button
-              type="submit"
-              className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-3 text-sm font-bold text-white hover:bg-blue-800 whitespace-nowrap"
+              type="button"
+              onClick={() => downloadCustomerTemplateExcel(tenant?.name)}
+              className="flex items-start gap-3.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-left transition-colors hover:border-blue-300 hover:bg-blue-50/60"
             >
-              <FileSpreadsheet className="h-4 w-4" />
-              <span>Mulai Buku 400 Pelanggan</span>
-            </button>
-          </form>
-
-          {/* Option 2: Data Contoh atau Impor Excel */}
-          <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <div>
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100 text-blue-700 border border-slate-200">
-                  <Upload className="h-5 w-5" />
-                </div>
-                <div>
-                  <h2 className="text-lg font-bold text-slate-900">
-                    Data Contoh atau Impor Excel
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Coba pakai data contoh 3 bulan atau masukkan file Excel (.xlsx / .xls / .csv)
-                  </p>
-                </div>
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-700 text-white">
+                <Download className="h-5 w-5" />
               </div>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-slate-900">
+                  1. Download Template
+                </p>
+                <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
+                  Format Excel: Nama pelanggan, nomor WA, alamat, dan stand meter terakhir.
+                </p>
+              </div>
+            </button>
 
-              <p className="mt-4 text-sm leading-relaxed text-slate-600">
-                Data contoh sudah berisi 10 pelanggan selama 3 bulan lengkap dengan status Lunas, belum dicatat, dan denda keterlambatan. Semua data tersimpan otomatis.
-              </p>
-            </div>
+            {/* 2. Impor Excel */}
+            <button
+              type="button"
+              onClick={() => csvFileInputRef.current?.click()}
+              className="flex items-start gap-3.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-left transition-colors hover:border-emerald-300 hover:bg-emerald-50/60"
+            >
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-700 text-white">
+                <Upload className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-slate-900">
+                  2. Impor Excel
+                </p>
+                <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
+                  Unggah file template atau data pelanggan (.xlsx / .xls / .csv).
+                </p>
+              </div>
+            </button>
 
-            <div className="mt-6 flex flex-col gap-3">
-              <button
-                type="button"
-                onClick={onActivateSample}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-sm font-bold text-white hover:bg-slate-800 whitespace-nowrap"
-              >
-                <FileSpreadsheet className="h-4 w-4" />
-                <span>Muat Data Contoh (10 Pelanggan · 3 Bulan)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => csvFileInputRef.current?.click()}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-blue-700 bg-white px-5 py-3 text-sm font-bold text-blue-700 hover:bg-blue-50 whitespace-nowrap"
-              >
-                <Upload className="h-4 w-4" />
-                <span>Impor Excel</span>
-              </button>
-            </div>
+            {/* 3. Tambahkan Pelanggan */}
+            <button
+              type="button"
+              onClick={openAddCustomerModal}
+              className="flex items-start gap-3.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-left transition-colors hover:border-blue-300 hover:bg-blue-50/60"
+            >
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white">
+                <UserPlus className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-slate-900">
+                  3. Tambahkan Pelanggan
+                </p>
+                <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
+                  Input manual: Nama pelanggan, nomor WA, alamat, dan stand meter terakhir.
+                </p>
+              </div>
+            </button>
+
+            {/* 4. Muat Data Contoh */}
+            <button
+              type="button"
+              onClick={onActivateSample}
+              className="flex items-start gap-3.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-left transition-colors hover:border-slate-300 hover:bg-slate-100"
+            >
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-blue-700">
+                <FileSpreadsheet className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-slate-900">
+                  4. Muat Data Contoh 10 Pelanggan (3 Bulan)
+                </p>
+                <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
+                  Lihat simulasi lengkap tagihan, status Lunas, dan denda otomatis.
+                </p>
+              </div>
+            </button>
           </div>
         </div>
+
+        {addCustomerModal}
 
         <AdminAccessModal
           isOpen={showAdminAccessModal}
@@ -2777,6 +2968,8 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
         onOpenReceipt={(updatedRow) => setReceiptRow(updatedRow)}
         onClose={() => setPaymentRow(null)}
       />
+
+      {addCustomerModal}
 
       <AdminAccessModal
         isOpen={showAdminAccessModal}

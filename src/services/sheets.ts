@@ -2052,6 +2052,32 @@ export function exportRowsToExcel(
   XLSX.writeFile(workbook, `${safeFileName}.xlsx`);
 }
 
+export function downloadCustomerTemplateExcel(organizationName?: string): void {
+  const headers = [
+    'Nama Pelanggan',
+    'Nomor WA',
+    'Alamat',
+    'Stand Meter Terakhir',
+  ];
+
+  const worksheet = XLSX.utils.aoa_to_sheet([headers]);
+  worksheet['!cols'] = [
+    { wch: 26 },
+    { wch: 18 },
+    { wch: 30 },
+    { wch: 22 },
+  ];
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'Data Pelanggan');
+
+  const safeOrg = (organizationName || 'PAMSIMAS')
+    .trim()
+    .replace(/[^a-zA-Z0-9-_]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  XLSX.writeFile(workbook, `Template-Pelanggan-${safeOrg || 'PAMSIMAS'}.xlsx`);
+}
+
 function mapSheetMatrixToMeterRows(
   matrix: string[][],
   defaultPrice = DEFAULT_TIER_TARIFF.tier1Price,
@@ -2070,7 +2096,8 @@ function mapSheetMatrixToMeterRows(
       joined.includes('nama') ||
       joined.includes('no meter') ||
       joined.includes('nomor id') ||
-      joined.includes('meter awal')
+      joined.includes('meter awal') ||
+      joined.includes('stand meter')
     ) {
       headerRowIdx = i;
       break;
@@ -2088,47 +2115,66 @@ function mapSheetMatrixToMeterRows(
 
   const noMeterIdx = findIdx(
     ['no meter', 'no. meter', 'nomor meter', 'nometer', 'nomor id', 'no id', 'id pelanggan'],
-    1
+    -1
   );
   const noIdx = headerCols.findIndex(
     (h, idx) => idx !== noMeterIdx && (h === 'no' || h === 'no.' || h === 'nomor')
   );
-  const namaIdx = findIdx(['nama', 'pelanggan'], 2);
-  const alamatIdx = findIdx(['alamat', 'rt', 'rw', 'dusun'], 3);
-  const awalIdx = findIdx(['meter awal', 'awal', 'stand awal'], 4);
-  const akhirIdx = findIdx(['meter akhir', 'akhir', 'stand akhir'], 5);
-  const hargaIdx = findIdx(['harga', 'tarif'], 7);
+  const namaIdx = findIdx(['nama pelanggan', 'nama', 'pelanggan'], 0);
+  const alamatIdx = findIdx(['alamat', 'rt', 'rw', 'dusun'], -1);
+  const waIdx = headerCols.findIndex(
+    (h) => h.includes('wa') || h.includes('hp') || h.includes('telepon') || h.includes('telp')
+  );
+
+  const explicitAwalIdx = findIdx(['meter awal', 'stand awal', 'awal'], -1);
+  const explicitAkhirIdx = findIdx(['meter akhir', 'stand akhir'], -1);
+  const lastMeterIdx = findIdx(
+    ['stand meter terakhir', 'meter terakhir', 'stand terakhir', 'stand meter'],
+    -1
+  );
+
+  // If importing simple customer template ("Stand Meter Terakhir" without "Meter Awal"),
+  // map Stand Meter Terakhir -> meterAwal and leave meterAkhir blank for first billing cycle.
+  const awalIdx = explicitAwalIdx >= 0 ? explicitAwalIdx : lastMeterIdx;
+  const akhirIdx =
+    explicitAkhirIdx >= 0
+      ? explicitAkhirIdx
+      : explicitAwalIdx >= 0
+      ? findIdx(['akhir'], -1)
+      : -1;
+
+  const hargaIdx = findIdx(['harga', 'tarif'], -1);
   const telatIdx = headerCols.findIndex(
     (h) => h.includes('telat') || h.includes('tunggakan')
   );
   const statusIdx = findIdx(['status', 'lunas'], -1);
   const periodeIdx = findIdx(['periode', 'bulan'], -1);
-  const waIdx = headerCols.findIndex(
-    (h) => h.includes('wa') || h.includes('hp') || h.includes('telepon') || h.includes('telp')
-  );
 
   const records: MeterRecord[] = [];
   let seq = 1;
   for (let i = headerRowIdx + 1; i < nonEmptyRows.length; i++) {
     const cols = nonEmptyRows[i];
-    const rawNoMeter = String(cols[noMeterIdx] ?? '').trim();
-    const nama = String(cols[namaIdx] ?? '').trim();
-    const alamat = String(cols[alamatIdx] ?? '').trim();
+    const rawNoMeter = noMeterIdx >= 0 ? String(cols[noMeterIdx] ?? '').trim() : '';
+    const nama = namaIdx >= 0 ? String(cols[namaIdx] ?? '').trim() : '';
+    const alamat = alamatIdx >= 0 ? String(cols[alamatIdx] ?? '').trim() : '';
     if (!nama && !rawNoMeter) continue;
 
     const noMeter = rawNoMeter || `TTM-${String(seq).padStart(3, '0')}`;
-    const meterAwal = Math.max(
-      0,
-      Number(String(cols[awalIdx] ?? '0').replace(/[^\d.-]/g, '')) || 0
-    );
-    const rawAkhir = String(cols[akhirIdx] ?? '').trim();
+    const meterAwal =
+      awalIdx >= 0
+        ? Math.max(0, Number(String(cols[awalIdx] ?? '0').replace(/[^\d.-]/g, '')) || 0)
+        : 0;
+    const rawAkhir = akhirIdx >= 0 ? String(cols[akhirIdx] ?? '').trim() : '';
     const parsedAkhir = rawAkhir ? Number(rawAkhir.replace(/[^\d.-]/g, '')) : NaN;
     const meterAkhir =
       rawAkhir !== '' && Number.isFinite(parsedAkhir) ? Math.max(0, parsedAkhir) : null;
-    const harga = Math.max(
-      0,
-      Number(String(cols[hargaIdx] ?? '').replace(/[^\d.-]/g, '')) || defaultPrice
-    );
+    const harga =
+      hargaIdx >= 0
+        ? Math.max(
+            0,
+            Number(String(cols[hargaIdx] ?? '').replace(/[^\d.-]/g, '')) || defaultPrice
+          )
+        : defaultPrice;
     const telatBulan =
       telatIdx >= 0
         ? Math.max(
