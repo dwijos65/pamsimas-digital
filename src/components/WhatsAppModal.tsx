@@ -14,6 +14,7 @@ interface WhatsAppModalProps {
   customerRow: ComputedMeterRow | null;
   allRows: ComputedMeterRow[];
   sheetTitle: string;
+  organizationName?: string;
   onUpdatePhone?: (sheetRowNumber: number, phone: string) => void;
   onClose: () => void;
 }
@@ -24,6 +25,7 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
   customerRow,
   allRows,
   sheetTitle,
+  organizationName,
   onUpdatePhone,
   onClose,
 }) => {
@@ -38,12 +40,14 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
 
     if (mode === 'customer' && customerRow) {
       setPhoneInput(customerRow.noWa || '');
-      setMessageText(buildCustomerWaMessage(customerRow));
+      setMessageText(buildCustomerWaMessage(customerRow, organizationName || sheetTitle));
     } else if (mode === 'report') {
       setPhoneInput('');
-      setMessageText(buildReportWaMessage(allRows, reportFilter, sheetTitle));
+      setMessageText(
+        buildReportWaMessage(allRows, reportFilter, sheetTitle, organizationName)
+      );
     }
-  }, [isOpen, mode, customerRow, allRows, sheetTitle, reportFilter]);
+  }, [isOpen, mode, customerRow, allRows, sheetTitle, organizationName, reportFilter]);
 
   if (!isOpen) return null;
 

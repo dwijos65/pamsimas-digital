@@ -157,7 +157,11 @@ export function formatTieredTariffInline(
   return part1;
 }
 
-export function buildCustomerWaMessage(row: ComputedMeterRow): string {
+export function buildCustomerWaMessage(
+  row: ComputedMeterRow,
+  organizationName?: string
+): string {
+  const orgLabel = (organizationName || '').trim();
   const periodeText = row.periode || 'Bulan Berjalan';
   const meterAkhirText =
     row.meterAkhir === null ? 'Belum dicatat' : `${formatNumber(row.meterAkhir)} m³`;
@@ -198,7 +202,9 @@ export function buildCustomerWaMessage(row: ComputedMeterRow): string {
 
   if (row.status === 'Lunas') {
     return [
-      `*BUKTI PEMBAYARAN AIR DESA TTM*`,
+      orgLabel
+        ? `*BUKTI PEMBAYARAN AIR - ${orgLabel.toUpperCase()}*`
+        : `*BUKTI PEMBAYARAN AIR*`,
       `Periode: ${periodeText}`,
       `--------------------------------`,
       `No Meter : ${row.noMeter}`,
@@ -220,7 +226,7 @@ export function buildCustomerWaMessage(row: ComputedMeterRow): string {
   }
 
   return [
-    `*TAGIHAN AIR DESA TTM*`,
+    orgLabel ? `*TAGIHAN AIR - ${orgLabel.toUpperCase()}*` : `*TAGIHAN AIR*`,
     `Periode: ${periodeText}`,
     `--------------------------------`,
     `No Meter : ${row.noMeter}`,
@@ -242,14 +248,15 @@ export function buildCustomerWaMessage(row: ComputedMeterRow): string {
     `*TOTAL TAGIHAN: ${formatRupiah(row.tagihan)}*`,
     `Status   : *BELUM LUNAS*`,
     ``,
-    `Mohon segera melakukan pembayaran ke pengurus air desa TTM. Terima kasih.`,
+    `Mohon segera melakukan pembayaran ke pengurus ${orgLabel || 'air bersih'}. Terima kasih.`,
   ].join('\n');
 }
 
 export function buildReportWaMessage(
   rows: ComputedMeterRow[],
   filterType: 'summary' | 'unpaid' | 'paid',
-  sheetTitle: string
+  sheetTitle: string,
+  organizationName?: string
 ): string {
   const periode = rows.find((r) => r.periode)?.periode || getCurrentIndonesianPeriode();
   const recorded = rows.filter((r) => r.isRecorded && !r.hasError);
@@ -267,8 +274,11 @@ export function buildReportWaMessage(
   const totalPaidAmount = paidRows.reduce((acc, r) => acc + (r.hasError ? 0 : r.tagihan), 0);
   const totalUnpaidAmount = unpaidRows.reduce((acc, r) => acc + (r.hasError ? 0 : r.tagihan), 0);
 
+  const orgLabel = (organizationName || sheetTitle || '').trim();
   const headerLines = [
-    `*LAPORAN TAGIHAN AIR DESA TTM*`,
+    orgLabel
+      ? `*LAPORAN TAGIHAN AIR - ${orgLabel.toUpperCase()}*`
+      : `*LAPORAN TAGIHAN AIR*`,
     `Sumber: ${sheetTitle}`,
     `Periode: ${periode}`,
     `--------------------------------`,

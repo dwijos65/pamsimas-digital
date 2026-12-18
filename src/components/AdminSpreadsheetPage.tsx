@@ -1373,6 +1373,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
         <AdminAccessModal
           isOpen={showAdminAccessModal}
           currentAdminEmail={adminEmail}
+          tenant={tenant}
           onClose={() => setShowAdminAccessModal(false)}
           onAccountsUpdated={onAuthConfigUpdated}
         />
@@ -1425,6 +1426,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       <FieldModePage
         rows={computedRows}
         workspaceTitle={workbook.title}
+        organizationName={tenant?.name || workbook.title}
         activePeriode={activePeriode}
         isSandboxMode={true}
         sandboxData={workbook}
@@ -2725,6 +2727,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
         }
         allRows={computedRows}
         sheetTitle={workbook.title}
+        organizationName={tenant?.name || workbook.title}
         onUpdatePhone={(sheetRowNumber, phone) =>
           updateCell(sheetRowNumber, 'noWa', phone)
         }
@@ -2744,6 +2747,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
         }
         allRows={computedRows.filter((r) => r.nama || r.isRecorded)}
         sourceTitle={workbook.title}
+        organizationName={tenant?.name || workbook.title}
         onSelectRow={(selected) => setReceiptRow(selected)}
         onClose={() => setReceiptRow(null)}
       />
@@ -2777,6 +2781,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       <AdminAccessModal
         isOpen={showAdminAccessModal}
         currentAdminEmail={adminEmail}
+        tenant={tenant}
         onClose={() => setShowAdminAccessModal(false)}
         onAccountsUpdated={onAuthConfigUpdated}
       />

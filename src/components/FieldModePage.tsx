@@ -34,6 +34,7 @@ type FieldFilter = 'all' | 'unrecorded';
 interface FieldModePageProps {
   rows: ComputedMeterRow[];
   workspaceTitle: string;
+  organizationName?: string;
   activePeriode: string;
   isSandboxMode: boolean;
   sandboxData: SandboxDataset | null;
@@ -50,6 +51,7 @@ interface FieldModePageProps {
 export const FieldModePage: React.FC<FieldModePageProps> = ({
   rows,
   workspaceTitle,
+  organizationName,
   activePeriode,
   isSandboxMode,
   sandboxData,
@@ -974,6 +976,7 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
         customerRow={liveCurrentRow}
         allRows={rows}
         sheetTitle={workspaceTitle}
+        organizationName={organizationName || workspaceTitle}
         onUpdatePhone={onUpdatePhone}
         onClose={() => setShowWaModal(false)}
       />
@@ -982,6 +985,7 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
         isOpen={showReceiptModal}
         row={liveCurrentRow}
         sourceTitle={workspaceTitle}
+        organizationName={organizationName || workspaceTitle}
         onClose={() => setShowReceiptModal(false)}
       />
     </div>

@@ -629,6 +629,10 @@ export default function App() {
     );
   }
 
+  const resolvedPublicVillageName =
+    lockedVillageHeader?.villageName ||
+    activeVillages.find((v) => v.slug === effectiveVillageSlug)?.villageName;
+
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       {/* Clean Top Bar */}
@@ -790,6 +794,7 @@ export default function App() {
           <CustomerBillPage
             liveRows={liveRows}
             liveSheetTitle={liveTitle}
+            organizationName={activeTenant?.name || resolvedPublicVillageName}
             fineConfig={activeFineConfig}
             isSandboxMode={false}
             userRole="customer"
@@ -808,6 +813,9 @@ export default function App() {
               <CustomerBillPage
                 liveRows={liveRows}
                 liveSheetTitle={liveTitle}
+                organizationName={
+                  activeTenant?.name || resolvedPublicVillageName || workbook?.title
+                }
                 fineConfig={activeFineConfig}
                 isSandboxMode={false}
                 userRole="admin"

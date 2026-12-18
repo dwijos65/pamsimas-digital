@@ -21,6 +21,7 @@ interface ReceiptPrintModalProps {
   row: ComputedMeterRow | null;
   allRows?: ComputedMeterRow[];
   sourceTitle?: string;
+  organizationName?: string;
   onSelectRow?: (row: ComputedMeterRow) => void;
   onClose: () => void;
 }
@@ -30,6 +31,7 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
   row,
   allRows = [],
   sourceTitle,
+  organizationName,
   onSelectRow,
   onClose,
 }) => {
@@ -62,6 +64,16 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
     dateStyle: 'medium',
     timeStyle: 'short',
   }).format(new Date());
+
+  const displayOrgName = (
+    organizationName ||
+    sourceTitle ||
+    'Pengelola Air Bersih'
+  ).trim();
+  const trimmedSource = (sourceTitle || '').trim();
+  const showSourceSubtitle =
+    Boolean(trimmedSource) &&
+    trimmedSource.toLowerCase() !== displayOrgName.toLowerCase();
 
   const modalContent = (
     <div
@@ -158,16 +170,19 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
             <div className="mx-auto w-full max-w-[320px] rounded-lg border border-slate-300 bg-white p-5 font-mono-num text-xs text-slate-900 shadow-xs print:border-none print:p-2 print:shadow-none">
               <div className="text-center">
                 <p className="text-sm font-extrabold tracking-tight uppercase">
-                  TTM AIR DESA
+                  PAMSIMAS DIGITAL
                 </p>
-                <p className="text-[11px] font-semibold">
+                <p className="mt-0.5 text-xs font-bold tracking-tight uppercase text-slate-800">
+                  {displayOrgName}
+                </p>
+                <p className="mt-0.5 text-[11px] font-semibold">
                   {row.status === 'Lunas'
                     ? 'BUKTI PEMBAYARAN AIR'
                     : 'STRUK TAGIHAN AIR'}
                 </p>
-                {sourceTitle && (
+                {showSourceSubtitle && (
                   <p className="mt-0.5 truncate text-[10px] text-slate-500">
-                    {sourceTitle}
+                    {trimmedSource}
                   </p>
                 )}
               </div>
@@ -290,10 +305,10 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
               <div className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-slate-900 pb-4">
                 <div>
                   <p className="text-xs font-bold uppercase tracking-wider text-blue-700 print:text-slate-700">
-                    Pengelola Air Bersih Desa
+                    PAMSIMAS DIGITAL · Pengelola Air Bersih
                   </p>
                   <h3 className="text-xl font-extrabold tracking-tight text-slate-900">
-                    TTM AIR DESA
+                    {displayOrgName}
                   </h3>
                   <p className="text-xs text-slate-600">
                     {row.status === 'Lunas'
@@ -417,7 +432,7 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
                   </p>
                 </div>
                 <div className="text-center">
-                  <p>Petugas TTM Air Desa</p>
+                  <p>Petugas {displayOrgName}</p>
                   <div className="mt-10 w-36 border-t border-slate-400 pt-1 text-[11px]">
                     Tanda Tangan / Cap
                   </div>

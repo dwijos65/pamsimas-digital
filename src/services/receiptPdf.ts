@@ -14,7 +14,8 @@ const RIGHT_X_MM = PAPER_WIDTH_MM - MARGIN_X_MM;
 function drawReceiptContent(
   doc: jsPDF,
   row: ComputedMeterRow,
-  sourceTitle?: string
+  sourceTitle?: string,
+  organizationName?: string
 ): number {
   const tier1Rate = row.harga > 0 ? row.harga : DEFAULT_TIER_TARIFF.tier1Price;
   const tier2Rate =
@@ -61,6 +62,14 @@ function drawReceiptContent(
     y += Math.max(1, wrapped.length) * 3.8 + 0.6;
   };
 
+  const orgHeading = (
+    organizationName ||
+    sourceTitle ||
+    'PENGELOLA AIR BERSIH'
+  )
+    .trim()
+    .toUpperCase();
+
   // Header
   doc.setTextColor(15, 23, 42);
   doc.setFont('courier', 'bold');
@@ -69,8 +78,12 @@ function drawReceiptContent(
   y += 4.5;
 
   doc.setFontSize(9);
-  doc.text('TTM AIR DESA', PAPER_WIDTH_MM / 2, y, { align: 'center' });
-  y += 4;
+  const orgLines = doc.splitTextToSize(orgHeading, CONTENT_WIDTH_MM) as string[];
+  orgLines.slice(0, 2).forEach((line) => {
+    doc.text(line, PAPER_WIDTH_MM / 2, y, { align: 'center' });
+    y += 3.8;
+  });
+  y += 0.4;
 
   doc.setFontSize(8.5);
   doc.text(
@@ -81,10 +94,15 @@ function drawReceiptContent(
   );
   y += 4;
 
-  if (sourceTitle) {
+  const trimmedSource = (sourceTitle || '').trim();
+  const shouldShowSourceSubtitle =
+    Boolean(trimmedSource) &&
+    trimmedSource.toLowerCase() !== orgHeading.toLowerCase();
+
+  if (shouldShowSourceSubtitle) {
     doc.setFont('courier', 'normal');
     doc.setFontSize(7.5);
-    const titleLines = doc.splitTextToSize(sourceTitle, CONTENT_WIDTH_MM) as string[];
+    const titleLines = doc.splitTextToSize(trimmedSource, CONTENT_WIDTH_MM) as string[];
     titleLines.slice(0, 2).forEach((line) => {
       doc.text(line, PAPER_WIDTH_MM / 2, y, { align: 'center' });
       y += 3.4;
@@ -201,7 +219,8 @@ function drawReceiptContent(
 
 export function downloadThermal80mmReceiptPdf(
   row: ComputedMeterRow,
-  sourceTitle?: string
+  sourceTitle?: string,
+  organizationName?: string
 ): void {
   // Pass 1: measure exact receipt height on 80mm thermal roll
   const measureDoc = new jsPDF({
@@ -209,7 +228,10 @@ export function downloadThermal80mmReceiptPdf(
     unit: 'mm',
     format: [PAPER_WIDTH_MM, 297],
   });
-  const requiredHeight = Math.max(95, Math.ceil(drawReceiptContent(measureDoc, row, sourceTitle)));
+  const requiredHeight = Math.max(
+    95,
+    Math.ceil(drawReceiptContent(measureDoc, row, sourceTitle, organizationName))
+  );
 
   // Pass 2: render final 80mm thermal PDF with exact height
   const pdfDoc = new jsPDF({
@@ -217,7 +239,7 @@ export function downloadThermal80mmReceiptPdf(
     unit: 'mm',
     format: [PAPER_WIDTH_MM, requiredHeight],
   });
-  drawReceiptContent(pdfDoc, row, sourceTitle);
+  drawReceiptContent(pdfDoc, row, sourceTitle, organizationName);
 
   const safeMeter = (row.noMeter || 'Struk').replace(/[^a-zA-Z0-9_-]+/g, '-');
   const safeName = (row.nama || '')

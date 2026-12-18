@@ -13,11 +13,14 @@ import {
 } from 'firebase/firestore';
 import {
   createUserWithEmailAndPassword as firebaseCreateUserWithEmailAndPassword,
+  EmailAuthProvider,
   GoogleAuthProvider as FirebaseGoogleAuthProvider,
+  reauthenticateWithCredential,
   sendEmailVerification as firebaseSendEmailVerification,
   sendPasswordResetEmail as firebaseSendPasswordResetEmail,
   signInWithEmailAndPassword as firebaseSignInWithEmailAndPassword,
   signInWithPopup as firebaseSignInWithPopup,
+  updatePassword as firebaseUpdatePassword,
   type User as FirebaseUser,
 } from 'firebase/auth';
 import {
@@ -630,6 +633,55 @@ export async function sendBuyerPasscodeResetEmail(email: string): Promise<void> 
       err,
       'Gagal mengirim email atur ulang passcode. Periksa alamat email lalu coba lagi.'
     );
+  }
+}
+
+export async function updateBuyerAdminPasscode(params: {
+  newPasscode: string;
+  currentPasscode?: string;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.email) {
+    throw new Error('Sesi Admin tidak ditemukan. Silakan masuk ulang.');
+  }
+
+  const cleanNew = params.newPasscode.trim();
+  if (cleanNew.length < 6) {
+    throw new Error('Passcode baru minimal 6 karakter.');
+  }
+
+  const cleanCurrent = (params.currentPasscode || '').trim();
+  if (cleanCurrent) {
+    try {
+      const cred = EmailAuthProvider.credential(user.email, cleanCurrent);
+      await reauthenticateWithCredential(user, cred);
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
+        throw new Error('Passcode lama tidak cocok. Periksa kembali passcode Anda saat ini.');
+      }
+      throw mapFirebaseAuthError(err, 'Gagal memverifikasi passcode lama.');
+    }
+  }
+
+  try {
+    await firebaseUpdatePassword(user, cleanNew);
+  } catch (err) {
+    const code =
+      err && typeof err === 'object' && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    if (code === 'auth/requires-recent-login') {
+      const reauthError = new Error(
+        'Untuk keamanan, masukkan passcode lama Anda terlebih dahulu sebelum menyimpan passcode baru.'
+      ) as Error & { requiresRecentLogin?: boolean };
+      reauthError.requiresRecentLogin = true;
+      throw reauthError;
+    }
+    throw mapFirebaseAuthError(err, 'Gagal memperbarui passcode Admin.');
   }
 }
 

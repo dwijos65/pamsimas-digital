@@ -43,6 +43,31 @@ interface RoleLoginPortalProps {
   onClearErrors?: () => void;
 }
 
+const DEVICE_ADMIN_REGISTERED_KEY = 'pamsimas_device_admin_registered_v1';
+
+function detectDeviceAdminRegistered(): boolean {
+  try {
+    if (localStorage.getItem(DEVICE_ADMIN_REGISTERED_KEY) === '1') return true;
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith('pamsimas_sandbox_workbook_v3_ten_')) {
+        return true;
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return false;
+}
+
+function markDeviceAdminRegistered(): void {
+  try {
+    localStorage.setItem(DEVICE_ADMIN_REGISTERED_KEY, '1');
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
   authConfig,
   roleError,
@@ -64,6 +89,9 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
   const [isCustomerLoading, setIsCustomerLoading] = useState(false);
 
   const [adminMode, setAdminMode] = useState<'login' | 'activate'>('login');
+  const [hasRegisteredOnDevice, setHasRegisteredOnDevice] = useState<boolean>(
+    detectDeviceAdminRegistered
+  );
 
   // Login Admin state
   const [adminEmail, setAdminEmail] = useState('');
@@ -147,6 +175,8 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
       } else {
         await onAdminPasscodeLogin(trimmedEmail, trimmedPass);
       }
+      markDeviceAdminRegistered();
+      setHasRegisteredOnDevice(true);
       setAdminPasscode('');
     } catch (err) {
       setAdminPasscodeError(
@@ -237,6 +267,8 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
         email: trimmedEmail,
         passcode: trimmedPass,
       });
+      markDeviceAdminRegistered();
+      setHasRegisteredOnDevice(true);
       setBuyerPasscode('');
     } catch (err) {
       setActivationError(
@@ -248,6 +280,10 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
   };
 
   const villageDisplayName = lockedVillageHeader?.villageName || lockedVillageSlug;
+  const shouldHideTopModeSwitcher =
+    (hasRegisteredOnDevice || Boolean(lockedVillageSlug)) &&
+    adminMode === 'login' &&
+    !showResetForm;
 
   return (
     <div className="min-h-[100dvh] w-full bg-slate-100 sm:flex sm:items-center sm:justify-center sm:p-4">
@@ -377,44 +413,46 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                 <h2 className="text-base font-bold text-slate-900">Admin</h2>
               </div>
 
-              <div className="grid grid-cols-2 rounded-lg bg-slate-100 p-0.5 text-[11px] font-semibold">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAdminMode('login');
-                    setActivationError(null);
-                    setShowResetForm(false);
-                    setResetError(null);
-                    setResetSuccess(null);
-                    onClearErrors?.();
-                  }}
-                  className={`rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
-                    adminMode === 'login'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  Masuk
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAdminMode('activate');
-                    setAdminPasscodeError(null);
-                    setShowResetForm(false);
-                    setResetError(null);
-                    setResetSuccess(null);
-                    onClearErrors?.();
-                  }}
-                  className={`rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
-                    adminMode === 'activate'
-                      ? 'bg-white text-blue-700 shadow-2xs'
-                      : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  Aktivasi Pembeli
-                </button>
-              </div>
+              {!shouldHideTopModeSwitcher && (
+                <div className="grid grid-cols-2 rounded-lg bg-slate-100 p-0.5 text-[11px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdminMode('login');
+                      setActivationError(null);
+                      setShowResetForm(false);
+                      setResetError(null);
+                      setResetSuccess(null);
+                      onClearErrors?.();
+                    }}
+                    className={`rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
+                      adminMode === 'login'
+                        ? 'bg-white text-slate-900 shadow-2xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    Masuk
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdminMode('activate');
+                      setAdminPasscodeError(null);
+                      setShowResetForm(false);
+                      setResetError(null);
+                      setResetSuccess(null);
+                      onClearErrors?.();
+                    }}
+                    className={`rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
+                      adminMode === 'activate'
+                        ? 'bg-white text-blue-700 shadow-2xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    Aktivasi Pembeli
+                  </button>
+                </div>
+              )}
             </div>
 
             {adminMode === 'login' ? (
@@ -575,6 +613,22 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                         : 'Masuk Admin'}
                     </span>
                   </button>
+
+                  {shouldHideTopModeSwitcher && (
+                    <div className="pt-0.5 text-center">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAdminMode('activate');
+                          setAdminPasscodeError(null);
+                          onClearErrors?.();
+                        }}
+                        className="text-[11px] font-medium text-slate-400 hover:text-blue-700 transition-colors"
+                      >
+                        Punya kode aktivasi desa baru?
+                      </button>
+                    </div>
+                  )}
                 </form>
               )
             ) : (

@@ -61,6 +61,7 @@ interface PublicStatus {
 interface CustomerBillPageProps {
   liveRows: ComputedMeterRow[] | null;
   liveSheetTitle: string | null;
+  organizationName?: string;
   fineConfig?: FineConfig;
   isSandboxMode?: boolean;
   userRole?: 'guest' | 'customer' | 'admin';
@@ -91,7 +92,7 @@ function toBillResult(row: ComputedMeterRow, sourceTitle: string | null): BillRe
     tagihan: row.tagihan,
     status: row.status,
     periode: row.periode,
-    sourceTitle: sourceTitle || 'Data Tagihan TTM',
+    sourceTitle: sourceTitle || '',
   };
 }
 
@@ -144,6 +145,7 @@ function toComputedRowForReceipt(
 export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
   liveRows,
   liveSheetTitle,
+  organizationName,
   fineConfig = DEFAULT_FINE_CONFIG,
   isSandboxMode = false,
   userRole = 'customer',
@@ -1141,12 +1143,21 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  const resolvedOrgName = (
+                    cloudHeader?.villageName ||
+                    organizationName ||
+                    activeVillages.find((v) => v.slug === villageSlug)?.villageName ||
+                    billResult.sourceTitle ||
+                    liveSheetTitle ||
+                    ''
+                  ).trim();
                   downloadThermal80mmReceiptPdf(
                     toComputedRowForReceipt(billResult, fineConfig),
-                    billResult.sourceTitle
-                  )
-                }
+                    billResult.sourceTitle,
+                    resolvedOrgName || undefined
+                  );
+                }}
                 className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
               >
                 <Download className="h-4 w-4" />
