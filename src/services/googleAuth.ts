@@ -12,8 +12,14 @@ export const GOOGLE_SHEETS_SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets',
 ] as const;
 
-const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-const auth = getAuth(app);
+// Isolated named Firebase App so connecting a buyer's personal Google account for
+// Google Sheets backup never overwrites their primary workspace Firebase Auth session.
+const SHEETS_OAUTH_APP_NAME = 'pamsimas-sheets-oauth';
+const existingSheetsApp = getApps().find((a) => a.name === SHEETS_OAUTH_APP_NAME);
+const sheetsOAuthApp = existingSheetsApp
+  ? getApp(SHEETS_OAUTH_APP_NAME)
+  : initializeApp(firebaseConfig, SHEETS_OAUTH_APP_NAME);
+const sheetsAuth = getAuth(sheetsOAuthApp);
 
 const provider = new GoogleAuthProvider();
 for (const scope of GOOGLE_SHEETS_SCOPES) {
@@ -35,7 +41,7 @@ export interface GoogleAuthSnapshot {
 export function subscribeGoogleAuthState(
   onChange: (snapshot: GoogleAuthSnapshot) => void
 ): () => void {
-  return onAuthStateChanged(auth, (user: User | null) => {
+  return onAuthStateChanged(sheetsAuth, (user: User | null) => {
     if (user && cachedAccessToken) {
       onChange({ user, accessToken: cachedAccessToken });
     } else if (!isSigningIn) {
@@ -53,7 +59,7 @@ export async function signInWithGoogleSheets(): Promise<{
 }> {
   try {
     isSigningIn = true;
-    const result = await signInWithPopup(auth, provider);
+    const result = await signInWithPopup(sheetsAuth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
       throw new Error(
@@ -81,7 +87,7 @@ export function clearCachedGoogleAccessToken(): void {
 export async function signOutGoogleSheets(): Promise<void> {
   cachedAccessToken = null;
   try {
-    await auth.signOut();
+    await sheetsAuth.signOut();
   } catch {
     // ignore Firebase sign-out network errors
   }

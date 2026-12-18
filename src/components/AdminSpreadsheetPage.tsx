@@ -6,10 +6,12 @@ import {
   Banknote,
   CalendarClock,
   CalendarDays,
+  Check,
   CheckCircle2,
   ChevronDown,
   Clock,
   Cloud,
+  Copy,
   Download,
   FileSpreadsheet,
   Globe,
@@ -20,6 +22,7 @@ import {
   Plus,
   Printer,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   Trash2,
   Upload,
@@ -63,6 +66,10 @@ import {
   signOutGoogleSheets,
   subscribeGoogleAuthState,
 } from '../services/googleAuth';
+import {
+  publishTenantPublicBills,
+  type TenantProfile,
+} from '../services/tenantCloud';
 import { AdminAccessModal } from './AdminAccessModal';
 import { ConfirmModal } from './ConfirmModal';
 import { FieldModePage } from './FieldModePage';
@@ -76,9 +83,13 @@ import { WhatsAppModal } from './WhatsAppModal';
 
 const LINKED_GOOGLE_SHEET_KEY = 'ttm_linked_google_sheet_v1';
 
-function loadLinkedGoogleSheet(): LinkedGoogleSheet | null {
+function getLinkedSheetStorageKey(tenantId?: string | null): string {
+  return tenantId ? `${LINKED_GOOGLE_SHEET_KEY}_${tenantId}` : LINKED_GOOGLE_SHEET_KEY;
+}
+
+function loadLinkedGoogleSheet(tenantId?: string | null): LinkedGoogleSheet | null {
   try {
-    const raw = window.localStorage.getItem(LINKED_GOOGLE_SHEET_KEY);
+    const raw = window.localStorage.getItem(getLinkedSheetStorageKey(tenantId));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as LinkedGoogleSheet;
     if (
@@ -108,6 +119,11 @@ interface ConfirmState {
 
 interface AdminSpreadsheetPageProps {
   adminEmail?: string | null;
+  tenant?: TenantProfile | null;
+  cloudSyncState?: 'idle' | 'saving' | 'saved' | 'error';
+  cloudSyncError?: string | null;
+  isSellerMode?: boolean;
+  onOpenSellerPanel?: () => void;
   workbook: SandboxDataset | null;
   viewMode?: 'office' | 'field';
   onSwitchToOffice?: () => void;
@@ -123,6 +139,11 @@ interface AdminSpreadsheetPageProps {
 
 export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   adminEmail = null,
+  tenant = null,
+  cloudSyncState = 'idle',
+  cloudSyncError = null,
+  isSellerMode = false,
+  onOpenSellerPanel,
   workbook,
   viewMode = 'office',
   onSwitchToOffice,
@@ -144,6 +165,8 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   const [paymentRow, setPaymentRow] = useState<ComputedMeterRow | null>(null);
   const [showAdminAccessModal, setShowAdminAccessModal] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
+  const [publishedVillagerUrl, setPublishedVillagerUrl] = useState<string | null>(null);
+  const [copiedVillagerUrl, setCopiedVillagerUrl] = useState(false);
 
   // Google Sheets OAuth & Sync State (access token stored strictly in memory)
   const [googleUser, setGoogleUser] = useState<User | null>(null);
@@ -157,8 +180,13 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   const [sheetActionError, setSheetActionError] = useState<string | null>(null);
   const [sheetActionSuccess, setSheetActionSuccess] = useState<string | null>(null);
   const [linkedSheet, setLinkedSheet] = useState<LinkedGoogleSheet | null>(() =>
-    loadLinkedGoogleSheet()
+    loadLinkedGoogleSheet(tenant?.tenantId)
   );
+
+  useEffect(() => {
+    setLinkedSheet(loadLinkedGoogleSheet(tenant?.tenantId));
+    setPublishedVillagerUrl(null);
+  }, [tenant?.tenantId]);
 
   useEffect(() => {
     const unsubscribe = subscribeGoogleAuthState(({ user, accessToken }) => {
@@ -170,21 +198,26 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
 
   useEffect(() => {
     try {
+      const storageKey = getLinkedSheetStorageKey(tenant?.tenantId);
       if (linkedSheet) {
-        window.localStorage.setItem(
-          LINKED_GOOGLE_SHEET_KEY,
-          JSON.stringify(linkedSheet)
-        );
+        window.localStorage.setItem(storageKey, JSON.stringify(linkedSheet));
       } else {
-        window.localStorage.removeItem(LINKED_GOOGLE_SHEET_KEY);
+        window.localStorage.removeItem(storageKey);
       }
     } catch {
       // ignore storage errors
     }
-  }, [linkedSheet]);
+  }, [linkedSheet, tenant?.tenantId]);
 
   // Setup inputs
-  const [newTitle, setNewTitle] = useState('TTM Air Desa - Buku Meteran');
+  const [newTitle, setNewTitle] = useState(() =>
+    tenant?.name ? `${tenant.name} - Buku Meteran` : 'PAMSIMAS Digital - Buku Meteran'
+  );
+  useEffect(() => {
+    if (tenant?.name) {
+      setNewTitle(`${tenant.name} - Buku Meteran`);
+    }
+  }, [tenant?.name]);
   const [defaultPrice, setDefaultPrice] = useState<number>(DEFAULT_TIER_TARIFF.tier1Price);
   const [tier2Price, setTier2Price] = useState<number>(DEFAULT_TIER_TARIFF.tier2Price);
   const [baseFine, setBaseFine] = useState<number>(DEFAULT_FINE_CONFIG.baseFine);
@@ -563,11 +596,35 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     });
   };
 
+  const handleCopyVillagerUrl = async (urlToCopy: string) => {
+    try {
+      await navigator.clipboard.writeText(urlToCopy);
+      setCopiedVillagerUrl(true);
+      window.setTimeout(() => setCopiedVillagerUrl(false), 2200);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
   const handlePublishPublic = async () => {
     if (!workbook || computedRows.length === 0) return;
     setIsPublishing(true);
     setStatusBanner(null);
     try {
+      if (tenant) {
+        const res = await publishTenantPublicBills({
+          tenant,
+          workbook,
+          computedRows,
+        });
+        setPublishedVillagerUrl(res.villagerUrl);
+        setStatusBanner({
+          type: 'success',
+          text: `Data ${res.totalCustomers} pelanggan ${tenant.name} berhasil dibagikan ke cloud. Bagikan link khusus warga di bawah ini ke grup WhatsApp RT/RW.`,
+        });
+        return;
+      }
+
       const appSessionToken = getAppSessionToken();
       const res = await fetch('/api/public-bills/sync', {
         method: 'POST',
@@ -1097,15 +1154,35 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
         {/* Account Strip */}
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white px-5 py-3.5">
           <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
-            <span className="font-semibold text-slate-900">Admin</span>
+            <span className="font-semibold text-slate-900">
+              {tenant?.name || 'Admin'}
+            </span>
             {adminEmail && (
               <>
                 <span aria-hidden="true" className="text-slate-300">·</span>
                 <span className="text-slate-500">{adminEmail}</span>
               </>
             )}
+            {tenant && (
+              <>
+                <span aria-hidden="true" className="text-slate-300">·</span>
+                <span className="text-xs font-medium text-emerald-700">
+                  Cloud Otomatis Aktif
+                </span>
+              </>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {isSellerMode && onOpenSellerPanel && (
+              <button
+                type="button"
+                onClick={onOpenSellerPanel}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap shrink-0"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                <span>Panel Penjual</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -1123,14 +1200,16 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                 {linkedSheet ? `Google Sheets: ${linkedSheet.title}` : 'Hubungkan Google Sheets'}
               </span>
             </button>
-            <button
-              type="button"
-              onClick={() => setShowAdminAccessModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-            >
-              <KeyRound className="h-3.5 w-3.5" />
-              <span>Akses Admin</span>
-            </button>
+            {!tenant && (
+              <button
+                type="button"
+                onClick={() => setShowAdminAccessModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                <span>Akses Admin</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onSignOut}
@@ -1404,6 +1483,29 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                 </div>
               )}
             </div>
+            {tenant && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                <span>Wilayah: {tenant.name}</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono-num">?desa={tenant.slug}</span>
+                <span aria-hidden="true">·</span>
+                <span
+                  className={
+                    cloudSyncState === 'error'
+                      ? 'font-semibold text-red-700'
+                      : cloudSyncState === 'saving'
+                      ? 'font-medium text-blue-700'
+                      : 'font-medium text-emerald-700'
+                  }
+                >
+                  {cloudSyncState === 'saving'
+                    ? 'Menyimpan ke cloud...'
+                    : cloudSyncState === 'error'
+                    ? cloudSyncError || 'Gagal simpan ke cloud'
+                    : 'Tersimpan otomatis di Cloud'}
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="flex w-full flex-col gap-2 lg:w-auto lg:min-w-[360px]">
@@ -1512,14 +1614,25 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                 <span>Cek Tagihan</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => setShowAdminAccessModal(true)}
-                className="inline-flex h-9 items-center justify-center gap-1 sm:gap-1.5 rounded-lg border border-slate-300 bg-white px-2 sm:px-3 text-[11px] sm:text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-              >
-                <KeyRound className="h-3.5 w-3.5 shrink-0" />
-                <span>Akses Admin</span>
-              </button>
+              {isSellerMode && onOpenSellerPanel ? (
+                <button
+                  type="button"
+                  onClick={onOpenSellerPanel}
+                  className="inline-flex h-9 items-center justify-center gap-1 sm:gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2 sm:px-3 text-[11px] sm:text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                  <span>Panel Penjual</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowAdminAccessModal(true)}
+                  className="inline-flex h-9 items-center justify-center gap-1 sm:gap-1.5 rounded-lg border border-slate-300 bg-white px-2 sm:px-3 text-[11px] sm:text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                >
+                  <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                  <span>Akses Admin</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1538,7 +1651,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       {statusBanner && (
         <div
           role="status"
-          className={`mt-4 flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
+          className={`mt-4 rounded-xl border px-4 py-3 text-sm ${
             statusBanner.type === 'error'
               ? 'border-red-200 bg-red-50 text-red-900'
               : statusBanner.type === 'success'
@@ -1546,21 +1659,43 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
               : 'border-blue-200 bg-blue-50 text-blue-900'
           }`}
         >
-          <div className="flex items-center gap-2.5">
-            {statusBanner.type === 'success' ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-            ) : (
-              <AlertCircle className="h-4 w-4 shrink-0" />
-            )}
-            <span>{statusBanner.text}</span>
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              {statusBanner.type === 'success' ? (
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+              ) : (
+                <AlertCircle className="h-4 w-4 shrink-0" />
+              )}
+              <span>{statusBanner.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStatusBanner(null)}
+              className="text-xs font-semibold underline shrink-0"
+            >
+              Tutup
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setStatusBanner(null)}
-            className="text-xs font-semibold underline shrink-0"
-          >
-            Tutup
-          </button>
+
+          {statusBanner.type === 'success' && publishedVillagerUrl && (
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-emerald-200 pt-2.5">
+              <span className="font-mono-num text-xs font-semibold text-emerald-950 break-all">
+                Link Khusus Warga: {publishedVillagerUrl}
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleCopyVillagerUrl(publishedVillagerUrl)}
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-emerald-700 px-3 text-xs font-bold text-white hover:bg-emerald-800"
+              >
+                {copiedVillagerUrl ? (
+                  <Check className="h-3.5 w-3.5" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                <span>{copiedVillagerUrl ? 'Link Disalin' : 'Salin Link Warga'}</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 

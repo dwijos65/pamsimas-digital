@@ -4,6 +4,7 @@ import {
   Clock,
   Download,
   FileSpreadsheet,
+  MapPin,
   Search,
   AlertCircle,
   ArrowLeft,
@@ -22,6 +23,11 @@ import {
   searchMeterCustomers,
   type SearchLookupMode,
 } from '../services/sheets';
+import {
+  fetchPublicTenantSnapshot,
+  type PublicTenantHeader,
+} from '../services/tenantCloud';
+import type { PublicSnapshot } from '../../lib/publicBills';
 import { downloadThermal80mmReceiptPdf } from '../services/receiptPdf';
 
 interface BillResult {
@@ -59,6 +65,10 @@ interface CustomerBillPageProps {
   isSandboxMode?: boolean;
   userRole?: 'guest' | 'customer' | 'admin';
   customerLoginName?: string;
+  villageSlug?: string;
+  lockedVillageSlug?: string;
+  activeVillages?: PublicTenantHeader[];
+  onSelectVillageSlug?: (slug: string) => void;
   onLogout?: () => Promise<void> | void;
   onLoadSampleData?: () => void;
   onGoToAdmin: () => void;
@@ -138,6 +148,10 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
   isSandboxMode = false,
   userRole = 'customer',
   customerLoginName = '',
+  villageSlug = '',
+  lockedVillageSlug = '',
+  activeVillages = [],
+  onSelectVillageSlug,
   onLogout,
   onLoadSampleData,
   onGoToAdmin,
@@ -153,6 +167,9 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
   const [needsSheetSetup, setNeedsSheetSetup] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const [publicStatus, setPublicStatus] = useState<PublicStatus | null>(null);
+  const [cloudHeader, setCloudHeader] = useState<PublicTenantHeader | null>(null);
+  const [cloudSnapshot, setCloudSnapshot] = useState<PublicSnapshot | null>(null);
+  const [isLoadingCloudVillage, setIsLoadingCloudVillage] = useState(false);
   const searchBoxRef = useRef<HTMLDivElement>(null);
   const didAutoSearchRef = useRef(false);
 
@@ -175,16 +192,65 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
     } else if (customerLoginName && !searchQuery) {
       setSearchQuery(customerLoginName);
     }
+  }, [customerLoginName]);
 
+  useEffect(() => {
+    let cancelled = false;
+    setBillResult(null);
+    setMatchResults([]);
+    setTotalMatches(0);
+    setErrorMsg(null);
+
+    if (villageSlug) {
+      setIsLoadingCloudVillage(true);
+      fetchPublicTenantSnapshot(villageSlug)
+        .then((res) => {
+          if (cancelled) return;
+          if (res) {
+            setCloudHeader(res.header);
+            setCloudSnapshot(res.snapshot);
+            setPublicStatus({
+              configured: res.header.status === 'active',
+              spreadsheetTitle: res.header.villageName,
+              periode: res.header.activePeriode,
+              updatedAt: res.snapshot.updatedAt,
+              totalCustomers: res.snapshot.records.length,
+            });
+          } else {
+            setCloudHeader(null);
+            setCloudSnapshot(null);
+            setPublicStatus({ configured: false });
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setCloudHeader(null);
+            setCloudSnapshot(null);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setIsLoadingCloudVillage(false);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setCloudHeader(null);
+    setCloudSnapshot(null);
     fetch('/api/public-bills/status')
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (data) setPublicStatus(data);
+        if (!cancelled && data) setPublicStatus(data);
       })
       .catch(() => {
         // ignore network check failure
       });
-  }, [customerLoginName]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [villageSlug]);
 
   // Close suggestion dropdown when clicking outside
   useEffect(() => {
@@ -200,15 +266,17 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const isVillageDisabled = Boolean(cloudHeader && cloudHeader.status === 'disabled');
   const isDataAvailable =
     Boolean(liveRows && liveRows.length > 0) ||
-    Boolean(publicStatus?.configured) ||
+    (!isVillageDisabled && Boolean(cloudSnapshot && cloudSnapshot.records.length > 0)) ||
+    (!villageSlug && Boolean(publicStatus?.configured)) ||
     Boolean(urlSheetId);
 
   // Live autocomplete suggestions when typing 2+ characters
   useEffect(() => {
     const trimmed = searchQuery.trim();
-    if (trimmed.length < 2 || !showSuggestions) {
+    if (trimmed.length < 2 || !showSuggestions || isVillageDisabled) {
       setSuggestions([]);
       return;
     }
@@ -217,6 +285,18 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
       const matched = searchMeterCustomers(liveRows, trimmed, searchMode)
         .slice(0, 6)
         .map((r) => toBillResult(r, liveSheetTitle));
+      setSuggestions(matched);
+      return;
+    }
+
+    if (cloudSnapshot && cloudSnapshot.records.length > 0) {
+      const matched = searchMeterCustomers(cloudSnapshot.records, trimmed, searchMode)
+        .slice(0, 6)
+        .map((r) => ({
+          ...r,
+          sourceTitle: cloudHeader?.villageName || cloudSnapshot.spreadsheetTitle,
+          updatedAt: cloudSnapshot.updatedAt,
+        }));
       setSuggestions(matched);
       return;
     }
@@ -271,8 +351,11 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
     searchQuery,
     searchMode,
     showSuggestions,
+    isVillageDisabled,
     liveRows,
     liveSheetTitle,
+    cloudSnapshot,
+    cloudHeader?.villageName,
     publicStatus?.configured,
     urlSheetId,
     urlSheetName,
@@ -309,6 +392,13 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
       return;
     }
 
+    if (isVillageDisabled && cloudHeader) {
+      setErrorMsg(
+        `Layanan cek tagihan untuk ${cloudHeader.villageName} sedang dinonaktifkan sementara oleh pengelola.`
+      );
+      return;
+    }
+
     // 1. Check live Google Sheet rows in memory if admin already loaded a sheet
     if (liveRows && liveRows.length > 0) {
       const matched = searchMeterCustomers(liveRows, query, searchMode);
@@ -334,6 +424,41 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
       const mapped = matched.slice(0, 25).map((r) => toBillResult(r, liveSheetTitle));
       setMatchResults(mapped);
       setTotalMatches(matched.length);
+      return;
+    }
+
+    // 1B. Check cloud tenant snapshot if villageSlug is active
+    if (cloudSnapshot && cloudSnapshot.records.length > 0) {
+      const matched = searchMeterCustomers(cloudSnapshot.records, query, searchMode);
+      if (matched.length === 0) {
+        const label =
+          searchMode === 'name'
+            ? `Nama pelanggan "${query}"`
+            : searchMode === 'meter'
+            ? `Nomor meter "${query}"`
+            : `Pelanggan atau nomor meter "${query}"`;
+        setErrorMsg(
+          `${label} tidak ditemukan di data ${cloudHeader?.villageName || 'desa ini'} (${cloudSnapshot.records.length} pelanggan).`
+        );
+        return;
+      }
+
+      const mapped: BillResult[] = matched.slice(0, 25).map((r) => ({
+        ...r,
+        sourceTitle: cloudHeader?.villageName || cloudSnapshot.spreadsheetTitle,
+        updatedAt: cloudSnapshot.updatedAt,
+      }));
+      if (mapped.length === 1) {
+        setBillResult(mapped[0]);
+      } else {
+        setMatchResults(mapped);
+        setTotalMatches(matched.length);
+      }
+      return;
+    }
+
+    if (villageSlug) {
+      setErrorMsg('Data tagihan untuk wilayah ini belum dibagikan oleh pengurus.');
       return;
     }
 
@@ -440,34 +565,61 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
           )}
         </div>
 
-        {/* Clean active data summary */}
-        <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-100 pt-4 text-xs text-slate-500">
-          {liveRows && liveRows.length > 0 ? (
-            <>
-              <span className="font-medium text-blue-700">
-                Data aktif: {liveSheetTitle || 'TTM Air Desa'}
+        {/* Clean active data summary + village selector */}
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4 text-xs text-slate-500">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {isLoadingCloudVillage ? (
+              <span>Memuat data wilayah...</span>
+            ) : isVillageDisabled && cloudHeader ? (
+              <span className="font-semibold text-red-700">
+                Layanan {cloudHeader.villageName} sedang dinonaktifkan sementara oleh pengelola.
               </span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono-num">{liveRows.length} pelanggan</span>
-            </>
-          ) : publicStatus?.configured ? (
-            <>
-              <span className="font-medium text-blue-700">
-                Data aktif: {publicStatus.spreadsheetTitle || 'TTM Air Desa'}
+            ) : liveRows && liveRows.length > 0 ? (
+              <>
+                <span className="font-medium text-blue-700">
+                  Data aktif: {liveSheetTitle || 'PAMSIMAS Digital'}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono-num">{liveRows.length} pelanggan</span>
+              </>
+            ) : publicStatus?.configured ? (
+              <>
+                <span className="font-medium text-blue-700">
+                  Data aktif: {publicStatus.spreadsheetTitle || 'PAMSIMAS Digital'}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono-num">{publicStatus.totalCustomers} pelanggan</span>
+                {publicStatus.periode && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>Periode {publicStatus.periode}</span>
+                  </>
+                )}
+              </>
+            ) : (
+              <span className="text-slate-500">
+                Data tagihan bulan ini belum dibagikan oleh Admin.
               </span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono-num">{publicStatus.totalCustomers} pelanggan</span>
-              {publicStatus.periode && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span>Periode {publicStatus.periode}</span>
-                </>
-              )}
-            </>
-          ) : (
-            <span className="text-slate-500">
-              Data tagihan bulan ini belum dibagikan oleh Admin.
-            </span>
+            )}
+          </div>
+
+          {!lockedVillageSlug && activeVillages.length > 0 && onSelectVillageSlug && (
+            <div className="flex items-center gap-1.5">
+              <MapPin className="h-3.5 w-3.5 text-slate-400" />
+              <select
+                aria-label="Pilih Wilayah Desa"
+                value={villageSlug}
+                onChange={(e) => onSelectVillageSlug(e.target.value)}
+                className="h-8 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="">Default / Semua Wilayah</option>
+                {activeVillages.map((v) => (
+                  <option key={v.slug} value={v.slug}>
+                    {v.villageName}
+                  </option>
+                ))}
+              </select>
+            </div>
           )}
         </div>
 

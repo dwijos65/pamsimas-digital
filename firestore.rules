@@ -1,0 +1,470 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCodeKey(code) {
+      return code is string && code.size() >= 4 && code.size() <= 40 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
+    function isValidSlug(slug) {
+      return slug is string && slug.size() >= 2 && slug.size() <= 80 && slug.matches('^[a-z0-9\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSeller() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (
+          request.auth.token.email_verified == true &&
+          (
+            request.auth.token.email == 'asskepegawaiansmanc1@gmail.com' ||
+            request.auth.token.email == 'dwijos65@gmail.com'
+          )
+        )
+      );
+    }
+
+    function isValidEmail(val) {
+      return val is string && val.size() >= 5 && val.size() <= 120;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['email', 'role', 'createdAt', 'updatedAt']) &&
+        isValidEmail(data.email) &&
+        data.role == 'seller' &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidActivationCode(data) {
+      return data.keys().hasAll(['code', 'boundVillageName', 'targetSlug', 'status', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'boundVillageName', 'targetSlug', 'status', 'createdByUid', 'tenantId', 'ownerUid', 'claimedAt', 'createdAt', 'updatedAt']) &&
+        isValidCodeKey(data.code) &&
+        data.boundVillageName is string && data.boundVillageName.size() >= 2 && data.boundVillageName.size() <= 120 &&
+        isValidSlug(data.targetSlug) &&
+        data.status in ['unused', 'used', 'disabled'] &&
+        isValidId(data.createdByUid) &&
+        (!('tenantId' in data) || data.tenantId == null || isValidId(data.tenantId)) &&
+        (!('ownerUid' in data) || data.ownerUid == null || isValidId(data.ownerUid)) &&
+        (!('claimedAt' in data) || data.claimedAt == null || isValidTimestamp(data.claimedAt)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSellerNote(data) {
+      return data.keys().hasAll(['code', 'note', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'note', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        isValidCodeKey(data.code) &&
+        data.note is string && data.note.size() <= 300 &&
+        isValidId(data.createdByUid) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTenant(data) {
+      return data.keys().hasAll([
+          'tenantId', 'name', 'slug', 'ownerUid', 'ownerEmail',
+          'status', 'activationCodeId', 'activePeriode', 'periodes',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tenantId', 'name', 'slug', 'ownerUid', 'ownerEmail',
+          'status', 'activationCodeId', 'activePeriode', 'periodes',
+          'fineConfig', 'tariffConfig', 'adminFeeConfig',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.tenantId) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        isValidSlug(data.slug) &&
+        isValidId(data.ownerUid) &&
+        isValidEmail(data.ownerEmail) &&
+        data.status in ['active', 'disabled'] &&
+        isValidCodeKey(data.activationCodeId) &&
+        data.activePeriode is string && data.activePeriode.size() <= 60 &&
+        data.periodes is list && data.periodes.size() <= 60 &&
+        (data.periodes.size() == 0 || (data.periodes[0] is string && data.periodes[0].size() <= 60)) &&
+        (!('fineConfig' in data) || data.fineConfig is map) &&
+        (!('tariffConfig' in data) || data.tariffConfig is map) &&
+        (!('adminFeeConfig' in data) || data.adminFeeConfig is map) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTenantPeriod(data) {
+      return data.keys().hasAll(['periodId', 'tenantId', 'periodeName', 'rowCount', 'chunkCount', 'updatedAt']) &&
+        data.keys().hasOnly(['periodId', 'tenantId', 'periodeName', 'rowCount', 'chunkCount', 'updatedAt']) &&
+        isValidId(data.periodId) &&
+        isValidId(data.tenantId) &&
+        data.periodeName is string && data.periodeName.size() >= 1 && data.periodeName.size() <= 60 &&
+        data.rowCount is number && data.rowCount >= 0 && data.rowCount <= 5000 &&
+        data.chunkCount is number && data.chunkCount >= 0 && data.chunkCount <= 50 &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTenantPeriodChunk(data) {
+      return data.keys().hasAll(['chunkId', 'tenantId', 'periodId', 'chunkIndex', 'rows', 'updatedAt']) &&
+        data.keys().hasOnly(['chunkId', 'tenantId', 'periodId', 'chunkIndex', 'rows', 'updatedAt']) &&
+        isValidId(data.chunkId) &&
+        isValidId(data.tenantId) &&
+        isValidId(data.periodId) &&
+        data.chunkIndex is number && data.chunkIndex >= 0 && data.chunkIndex <= 50 &&
+        data.rows is list && data.rows.size() <= 100 &&
+        (data.rows.size() == 0 || (data.rows[0] is map && data.rows[0].noMeter is string && data.rows[0].noMeter.size() <= 40)) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPublicTenant(data) {
+      return data.keys().hasAll([
+          'tenantId', 'slug', 'villageName', 'spreadsheetTitle',
+          'activePeriode', 'totalCustomers', 'chunkCount', 'status', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'tenantId', 'slug', 'villageName', 'spreadsheetTitle',
+          'activePeriode', 'totalCustomers', 'chunkCount', 'status', 'updatedAt'
+        ]) &&
+        isValidId(data.tenantId) &&
+        isValidSlug(data.slug) &&
+        data.villageName is string && data.villageName.size() >= 2 && data.villageName.size() <= 120 &&
+        data.spreadsheetTitle is string && data.spreadsheetTitle.size() >= 1 && data.spreadsheetTitle.size() <= 120 &&
+        data.activePeriode is string && data.activePeriode.size() <= 60 &&
+        data.totalCustomers is number && data.totalCustomers >= 0 && data.totalCustomers <= 5000 &&
+        data.chunkCount is number && data.chunkCount >= 0 && data.chunkCount <= 30 &&
+        data.status in ['active', 'disabled'] &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPublicTenantChunk(data) {
+      return data.keys().hasAll(['chunkId', 'tenantId', 'slug', 'chunkIndex', 'records', 'updatedAt']) &&
+        data.keys().hasOnly(['chunkId', 'tenantId', 'slug', 'chunkIndex', 'records', 'updatedAt']) &&
+        isValidId(data.chunkId) &&
+        isValidId(data.tenantId) &&
+        isValidSlug(data.slug) &&
+        data.chunkIndex is number && data.chunkIndex >= 0 && data.chunkIndex <= 30 &&
+        data.records is list && data.records.size() <= 200 &&
+        (data.records.size() == 0 || (data.records[0] is map && data.records[0].noMeter is string && data.records[0].noMeter.size() <= 40)) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // Master Gate for Active Tenant Ownership
+    function isActiveTenantOwner(tenantId) {
+      return isSignedIn() && (
+        isSeller() || (
+          exists(/databases/$(database)/documents/tenants/$(tenantId)) &&
+          get(/databases/$(database)/documents/tenants/$(tenantId)).data.ownerUid == request.auth.uid &&
+          get(/databases/$(database)/documents/tenants/$(tenantId)).data.status == 'active'
+        )
+      );
+    }
+
+    // --- Collection Rules ---
+
+    // Seller Admins Registry
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSeller();
+      allow list: if isSeller() && resource.data.role == 'seller';
+      allow create: if isValidId(uid) && isSeller() && isValidAdminUser(incoming()) &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(uid) && isSeller() && isValidAdminUser(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // One-Time Activation Codes (Zero PII stored here)
+    match /activationCodes/{codeKey} {
+      // Exact-key lookup only (buyer checks if code is unused and reads boundVillageName)
+      allow get: if isValidCodeKey(codeKey);
+      allow list: if isSeller() && resource.data.code is string;
+
+      allow create: if isSeller() &&
+        isValidCodeKey(codeKey) &&
+        isValidActivationCode(incoming()) &&
+        incoming().code == codeKey &&
+        incoming().status == 'unused' &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (!('tenantId' in incoming()) || incoming().tenantId == null) &&
+        (!('ownerUid' in incoming()) || incoming().ownerUid == null) &&
+        (!('claimedAt' in incoming()) || incoming().claimedAt == null);
+
+      allow update: if isSignedIn() &&
+        isValidCodeKey(codeKey) &&
+        isValidActivationCode(incoming()) &&
+        incoming().code == existing().code &&
+        incoming().boundVillageName == existing().boundVillageName &&
+        incoming().targetSlug == existing().targetSlug &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Seller enables or disables code
+          (
+            isSeller() &&
+            incoming().status in ['unused', 'used', 'disabled'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          // Action 2: Buyer atomically claims an unused code while creating matching Tenant
+          (
+            existing().status == 'unused' &&
+            incoming().status == 'used' &&
+            incoming().ownerUid == request.auth.uid &&
+            isValidId(incoming().tenantId) &&
+            incoming().claimedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'tenantId', 'ownerUid', 'claimedAt', 'updatedAt']) &&
+            existsAfter(/databases/$(database)/documents/tenants/$(incoming().tenantId)) &&
+            getAfter(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.ownerUid == request.auth.uid &&
+            getAfter(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.activationCodeId == codeKey &&
+            getAfter(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.status == 'active'
+          )
+        );
+
+      allow delete: if isSeller() && isValidCodeKey(codeKey);
+    }
+
+    // Seller Private Notes per Code
+    match /sellerNotes/{codeKey} {
+      allow get: if isValidCodeKey(codeKey) && isSeller();
+      allow list: if isSeller() && resource.data.createdByUid is string;
+      allow create: if isSeller() &&
+        isValidCodeKey(codeKey) &&
+        isValidSellerNote(incoming()) &&
+        incoming().code == codeKey &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSeller() &&
+        isValidCodeKey(codeKey) &&
+        isValidSellerNote(incoming()) &&
+        incoming().code == existing().code &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['note', 'updatedAt']);
+      allow delete: if isSeller() && isValidCodeKey(codeKey);
+    }
+
+    // Buyer Tenant Workspaces
+    match /tenants/{tenantId} {
+      allow get: if isValidId(tenantId) && (
+        isSeller() || (isSignedIn() && existing().ownerUid == request.auth.uid)
+      );
+      allow list: if isSeller() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+        isValidId(tenantId) &&
+        isValidTenant(incoming()) &&
+        incoming().tenantId == tenantId &&
+        incoming().status == 'active' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isSeller() || (
+            incoming().ownerUid == request.auth.uid &&
+            exists(/databases/$(database)/documents/activationCodes/$(incoming().activationCodeId)) &&
+            get(/databases/$(database)/documents/activationCodes/$(incoming().activationCodeId)).data.status == 'unused' &&
+            get(/databases/$(database)/documents/activationCodes/$(incoming().activationCodeId)).data.boundVillageName == incoming().name &&
+            get(/databases/$(database)/documents/activationCodes/$(incoming().activationCodeId)).data.targetSlug == incoming().slug &&
+            getAfter(/databases/$(database)/documents/activationCodes/$(incoming().activationCodeId)).data.status == 'used' &&
+            getAfter(/databases/$(database)/documents/activationCodes/$(incoming().activationCodeId)).data.tenantId == tenantId &&
+            getAfter(/databases/$(database)/documents/activationCodes/$(incoming().activationCodeId)).data.ownerUid == request.auth.uid
+          )
+        );
+
+      allow update: if isSignedIn() &&
+        isValidId(tenantId) &&
+        isValidTenant(incoming()) &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().activationCodeId == existing().activationCodeId &&
+        incoming().slug == existing().slug &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Seller enables, disables, or renames workspace
+          (
+            isSeller() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'name', 'updatedAt'])
+          ) ||
+          // Action 2: Active buyer admin updates workspace settings/periods
+          (
+            existing().ownerUid == request.auth.uid &&
+            existing().status == 'active' &&
+            incoming().status == 'active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'activePeriode', 'periodes',
+              'fineConfig', 'tariffConfig', 'adminFeeConfig', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSeller() && isValidId(tenantId);
+
+      // Monthly Periods
+      match /periods/{periodId} {
+        allow get: if isValidId(tenantId) && isValidId(periodId) && isActiveTenantOwner(tenantId);
+        allow list: if isActiveTenantOwner(tenantId) && resource.data.tenantId == tenantId;
+        allow create: if isValidId(tenantId) && isValidId(periodId) &&
+          isValidTenantPeriod(incoming()) &&
+          incoming().tenantId == tenantId &&
+          incoming().periodId == periodId &&
+          incoming().updatedAt == request.time &&
+          isActiveTenantOwner(tenantId);
+        allow update: if isValidId(tenantId) && isValidId(periodId) &&
+          isValidTenantPeriod(incoming()) &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().periodId == existing().periodId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['periodeName', 'rowCount', 'chunkCount', 'updatedAt']) &&
+          isActiveTenantOwner(tenantId);
+        allow delete: if isValidId(tenantId) && isValidId(periodId) && isActiveTenantOwner(tenantId);
+
+        // Meter Row Chunks (max 100 rows per chunk)
+        match /chunks/{chunkId} {
+          allow get: if isValidId(tenantId) && isValidId(periodId) && isValidId(chunkId) && isActiveTenantOwner(tenantId);
+          allow list: if isActiveTenantOwner(tenantId) && resource.data.tenantId == tenantId && resource.data.periodId == periodId;
+          allow create: if isValidId(tenantId) && isValidId(periodId) && isValidId(chunkId) &&
+            isValidTenantPeriodChunk(incoming()) &&
+            incoming().tenantId == tenantId &&
+            incoming().periodId == periodId &&
+            incoming().chunkId == chunkId &&
+            incoming().updatedAt == request.time &&
+            isActiveTenantOwner(tenantId);
+          allow update: if isValidId(tenantId) && isValidId(periodId) && isValidId(chunkId) &&
+            isValidTenantPeriodChunk(incoming()) &&
+            incoming().tenantId == existing().tenantId &&
+            incoming().periodId == existing().periodId &&
+            incoming().chunkId == existing().chunkId &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['chunkIndex', 'rows', 'updatedAt']) &&
+            isActiveTenantOwner(tenantId);
+          allow delete: if isValidId(tenantId) && isValidId(periodId) && isValidId(chunkId) && isActiveTenantOwner(tenantId);
+        }
+      }
+    }
+
+    // Public Villager Lookup Snapshots (Zero PII)
+    match /publicTenants/{tenantSlug} {
+      allow get: if isValidSlug(tenantSlug);
+      allow list: if resource.data.status == 'active';
+
+      allow create: if isSignedIn() &&
+        isValidSlug(tenantSlug) &&
+        isValidPublicTenant(incoming()) &&
+        incoming().slug == tenantSlug &&
+        incoming().updatedAt == request.time && (
+          isSeller() || (
+            incoming().status == 'active' &&
+            exists(/databases/$(database)/documents/tenants/$(incoming().tenantId)) &&
+            get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.ownerUid == request.auth.uid &&
+            get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.status == 'active' &&
+            get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.slug == tenantSlug
+          )
+        );
+
+      allow update: if isSignedIn() &&
+        isValidSlug(tenantSlug) &&
+        isValidPublicTenant(incoming()) &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().slug == existing().slug &&
+        incoming().updatedAt == request.time && (
+          (
+            isSeller() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'villageName', 'spreadsheetTitle', 'activePeriode',
+              'totalCustomers', 'chunkCount', 'updatedAt'
+            ])
+          ) || (
+            incoming().status == 'active' &&
+            exists(/databases/$(database)/documents/tenants/$(existing().tenantId)) &&
+            get(/databases/$(database)/documents/tenants/$(existing().tenantId)).data.ownerUid == request.auth.uid &&
+            get(/databases/$(database)/documents/tenants/$(existing().tenantId)).data.status == 'active' &&
+            get(/databases/$(database)/documents/tenants/$(existing().tenantId)).data.slug == tenantSlug &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'villageName', 'spreadsheetTitle', 'activePeriode',
+              'totalCustomers', 'chunkCount', 'status', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSeller() && isValidSlug(tenantSlug);
+
+      match /chunks/{chunkId} {
+        allow get: if isValidSlug(tenantSlug) && isValidId(chunkId) &&
+          exists(/databases/$(database)/documents/publicTenants/$(tenantSlug)) &&
+          get(/databases/$(database)/documents/publicTenants/$(tenantSlug)).data.status == 'active';
+        allow list: if isValidSlug(tenantSlug) &&
+          exists(/databases/$(database)/documents/publicTenants/$(tenantSlug)) &&
+          get(/databases/$(database)/documents/publicTenants/$(tenantSlug)).data.status == 'active' &&
+          resource.data.slug == tenantSlug;
+
+        allow create: if isSignedIn() &&
+          isValidSlug(tenantSlug) &&
+          isValidId(chunkId) &&
+          isValidPublicTenantChunk(incoming()) &&
+          incoming().slug == tenantSlug &&
+          incoming().chunkId == chunkId &&
+          incoming().updatedAt == request.time && (
+            isSeller() || (
+              exists(/databases/$(database)/documents/tenants/$(incoming().tenantId)) &&
+              get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.ownerUid == request.auth.uid &&
+              get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.status == 'active' &&
+              get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.slug == tenantSlug
+            )
+          );
+
+        allow update: if isSignedIn() &&
+          isValidSlug(tenantSlug) &&
+          isValidId(chunkId) &&
+          isValidPublicTenantChunk(incoming()) &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().slug == existing().slug &&
+          incoming().chunkId == existing().chunkId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['chunkIndex', 'records', 'updatedAt']) && (
+            isSeller() || (
+              exists(/databases/$(database)/documents/tenants/$(existing().tenantId)) &&
+              get(/databases/$(database)/documents/tenants/$(existing().tenantId)).data.ownerUid == request.auth.uid &&
+              get(/databases/$(database)/documents/tenants/$(existing().tenantId)).data.status == 'active' &&
+              get(/databases/$(database)/documents/tenants/$(existing().tenantId)).data.slug == tenantSlug
+            )
+          );
+
+        allow delete: if isSignedIn() &&
+          isValidSlug(tenantSlug) &&
+          isValidId(chunkId) && (
+            isSeller() || (
+              exists(/databases/$(database)/documents/publicTenants/$(tenantSlug)) &&
+              exists(/databases/$(database)/documents/tenants/$(get(/databases/$(database)/documents/publicTenants/$(tenantSlug)).data.tenantId)) &&
+              get(/databases/$(database)/documents/tenants/$(get(/databases/$(database)/documents/publicTenants/$(tenantSlug)).data.tenantId)).data.ownerUid == request.auth.uid &&
+              get(/databases/$(database)/documents/tenants/$(get(/databases/$(database)/documents/publicTenants/$(tenantSlug)).data.tenantId)).data.status == 'active'
+            )
+          );
+      }
+    }
+  }
+}
