@@ -1,4 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   AlertCircle,
   AlertTriangle,
@@ -8,6 +9,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  Cloud,
   Download,
   FileSpreadsheet,
   Globe,
@@ -33,6 +35,9 @@ import type {
 } from '../types/meter';
 import {
   computeMeterRow,
+  create400CustomerWorkbook,
+  createTTM400Spreadsheet,
+  createWorkbookSpreadsheet,
   DEFAULT_ADMIN_FEE_CONFIG,
   DEFAULT_FINE_CONFIG,
   DEFAULT_TIER_TARIFF,
@@ -42,17 +47,53 @@ import {
   formatRupiah,
   getCurrentIndonesianPeriode,
   getFineTargetMonthInfo,
+  getSpreadsheetMetadata,
   isFineEffectiveOnDate,
   parseExcelFileToMeterRows,
+  readSheetData,
   resolveFineEffectiveDate,
+  SheetsApiError,
+  syncAllRowsToGoogleSheet,
 } from '../services/sheets';
 import { getAppSessionToken } from '../services/auth';
+import {
+  clearCachedGoogleAccessToken,
+  getCachedGoogleAccessToken,
+  signInWithGoogleSheets,
+  signOutGoogleSheets,
+  subscribeGoogleAuthState,
+} from '../services/googleAuth';
 import { AdminAccessModal } from './AdminAccessModal';
 import { ConfirmModal } from './ConfirmModal';
 import { FieldModePage } from './FieldModePage';
+import {
+  GoogleSheetsModal,
+  type LinkedGoogleSheet,
+} from './GoogleSheetsModal';
 import { PaymentModal } from './PaymentModal';
 import { ReceiptPrintModal } from './ReceiptPrintModal';
 import { WhatsAppModal } from './WhatsAppModal';
+
+const LINKED_GOOGLE_SHEET_KEY = 'ttm_linked_google_sheet_v1';
+
+function loadLinkedGoogleSheet(): LinkedGoogleSheet | null {
+  try {
+    const raw = window.localStorage.getItem(LINKED_GOOGLE_SHEET_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as LinkedGoogleSheet;
+    if (
+      parsed &&
+      typeof parsed.spreadsheetId === 'string' &&
+      parsed.spreadsheetId.trim() &&
+      Array.isArray(parsed.sheets)
+    ) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 type FilterMode = 'all' | 'unrecorded' | 'recorded' | 'unpaid' | 'paid' | 'error';
 
@@ -103,6 +144,44 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   const [paymentRow, setPaymentRow] = useState<ComputedMeterRow | null>(null);
   const [showAdminAccessModal, setShowAdminAccessModal] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
+
+  // Google Sheets OAuth & Sync State (access token stored strictly in memory)
+  const [googleUser, setGoogleUser] = useState<User | null>(null);
+  const [googleToken, setGoogleToken] = useState<string | null>(() =>
+    getCachedGoogleAccessToken()
+  );
+  const [isGoogleSigningIn, setIsGoogleSigningIn] = useState(false);
+  const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
+  const [showGoogleSheetsModal, setShowGoogleSheetsModal] = useState(false);
+  const [isSheetBusy, setIsSheetBusy] = useState(false);
+  const [sheetActionError, setSheetActionError] = useState<string | null>(null);
+  const [sheetActionSuccess, setSheetActionSuccess] = useState<string | null>(null);
+  const [linkedSheet, setLinkedSheet] = useState<LinkedGoogleSheet | null>(() =>
+    loadLinkedGoogleSheet()
+  );
+
+  useEffect(() => {
+    const unsubscribe = subscribeGoogleAuthState(({ user, accessToken }) => {
+      setGoogleUser(user);
+      setGoogleToken(accessToken);
+    });
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    try {
+      if (linkedSheet) {
+        window.localStorage.setItem(
+          LINKED_GOOGLE_SHEET_KEY,
+          JSON.stringify(linkedSheet)
+        );
+      } else {
+        window.localStorage.removeItem(LINKED_GOOGLE_SHEET_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [linkedSheet]);
 
   // Setup inputs
   const [newTitle, setNewTitle] = useState('TTM Air Desa - Buku Meteran');
@@ -497,7 +576,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          spreadsheetId: 'ttm-buku-desa',
+          spreadsheetId: linkedSheet?.spreadsheetId || 'ttm-buku-desa',
           spreadsheetTitle: workbook.title,
           sheetName: activePeriode,
           periode: rows.find((r) => r.periode)?.periode || activePeriode,
@@ -639,6 +718,323 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     }
   };
 
+  const handleGoogleSheetsError = (err: unknown, fallbackMsg: string) => {
+    if (err instanceof SheetsApiError && err.status === 401) {
+      clearCachedGoogleAccessToken();
+      setGoogleToken(null);
+      const expiredMsg =
+        'Sesi izin Google Sheets telah berakhir. Silakan klik "Sign in with Google" lagi untuk melanjutkan.';
+      setGoogleAuthError(expiredMsg);
+      setSheetActionError(expiredMsg);
+      setShowGoogleSheetsModal(true);
+      return;
+    }
+    const msg = err instanceof Error ? err.message : fallbackMsg;
+    setSheetActionError(msg);
+    setStatusBanner({ type: 'error', text: msg });
+  };
+
+  const handleGoogleSignIn = async () => {
+    setGoogleAuthError(null);
+    setSheetActionError(null);
+    setSheetActionSuccess(null);
+    setIsGoogleSigningIn(true);
+    try {
+      const { user, accessToken } = await signInWithGoogleSheets();
+      setGoogleUser(user);
+      setGoogleToken(accessToken);
+      setSheetActionSuccess('Akun Google terhubung ke Google Sheets.');
+    } catch (err) {
+      setGoogleAuthError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal masuk dengan Google. Pastikan pop-up diizinkan lalu coba lagi.'
+      );
+    } finally {
+      setIsGoogleSigningIn(false);
+    }
+  };
+
+  const handleGoogleSignOut = async () => {
+    await signOutGoogleSheets();
+    setGoogleUser(null);
+    setGoogleToken(null);
+    setSheetActionError(null);
+    setSheetActionSuccess(null);
+  };
+
+  const handleInspectSpreadsheet = async (spreadsheetId: string) => {
+    const token = googleToken || getCachedGoogleAccessToken();
+    if (!token) {
+      setGoogleAuthError('Silakan masuk dengan Google terlebih dahulu.');
+      return;
+    }
+    setIsSheetBusy(true);
+    setSheetActionError(null);
+    setSheetActionSuccess(null);
+    try {
+      const meta = await getSpreadsheetMetadata(token, spreadsheetId);
+      const firstTab = meta.sheets[0]?.title || '';
+      const matchedTab =
+        (workbook &&
+          meta.sheets.find((s) => s.title === workbook.activePeriode)?.title) ||
+        (linkedSheet?.spreadsheetId === meta.spreadsheetId &&
+          meta.sheets.find((s) => s.title === linkedSheet.sheetName)?.title) ||
+        firstTab;
+      setLinkedSheet({
+        spreadsheetId: meta.spreadsheetId,
+        title: meta.title,
+        sheetName: matchedTab,
+        sheets: meta.sheets,
+      });
+      setSheetActionSuccess(
+        `Terhubung ke "${meta.title}" (${meta.sheets.length} tab ditemukan).`
+      );
+    } catch (err) {
+      handleGoogleSheetsError(
+        err,
+        'Gagal membaca Google Spreadsheet. Pastikan link benar dan akun Google Anda memiliki akses.'
+      );
+    } finally {
+      setIsSheetBusy(false);
+    }
+  };
+
+  const performLoadFromSheetTab = async (sheetName: string) => {
+    const token = googleToken || getCachedGoogleAccessToken();
+    if (!token || !linkedSheet) return;
+    setIsSheetBusy(true);
+    setSheetActionError(null);
+    setSheetActionSuccess(null);
+    try {
+      const data = await readSheetData(
+        token,
+        linkedSheet.spreadsheetId,
+        sheetName,
+        defaultPrice,
+        sheetName || defaultPeriode
+      );
+      if (data.isEmpty || data.rows.length === 0) {
+        setSheetActionError(
+          `Tab "${sheetName}" pada Google Sheets masih kosong.`
+        );
+        return;
+      }
+      const detectedPeriode =
+        data.rows.find((r) => r.periode)?.periode || sheetName || defaultPeriode;
+      onImportRows(linkedSheet.title, detectedPeriode, data.rows);
+      setLinkedSheet((prev) =>
+        prev
+          ? {
+              ...prev,
+              sheetName,
+              lastSyncedAt: new Date().toLocaleTimeString('id-ID', {
+                hour: '2-digit',
+                minute: '2-digit',
+              }),
+            }
+          : prev
+      );
+      setShowGoogleSheetsModal(false);
+      setStatusBanner({
+        type: 'success',
+        text: `Berhasil memuat ${data.rows.length} pelanggan dari Google Sheets "${linkedSheet.title}" (tab "${sheetName}").`,
+      });
+    } catch (err) {
+      handleGoogleSheetsError(err, 'Gagal membaca data dari Google Sheets.');
+    } finally {
+      setIsSheetBusy(false);
+    }
+  };
+
+  const handleLoadFromSheetTab = (sheetName: string) => {
+    if (!linkedSheet || !sheetName) return;
+    if (workbook && rows.length > 0) {
+      setConfirmState({
+        title: 'Muat Data dari Google Sheets?',
+        description:
+          'Data di halaman Admin saat ini akan diganti dengan data yang ada di tab Google Sheets yang Anda pilih.',
+        details: [
+          `Spreadsheet: ${linkedSheet.title}`,
+          `Tab Sheet: ${sheetName}`,
+        ],
+        confirmLabel: 'Ya, Muat Data',
+        action: async () => {
+          await performLoadFromSheetTab(sheetName);
+        },
+      });
+      return;
+    }
+    void performLoadFromSheetTab(sheetName);
+  };
+
+  const handleSyncWorkbookToSheet = (targetSheetName: string) => {
+    const token = googleToken || getCachedGoogleAccessToken();
+    if (!token) {
+      setShowGoogleSheetsModal(true);
+      setGoogleAuthError('Masuk dengan Google untuk menyimpan ke Google Sheets.');
+      return;
+    }
+    if (!linkedSheet || !workbook) return;
+
+    const effectiveTabName = targetSheetName || linkedSheet.sheetName || activePeriode;
+    setConfirmState({
+      title: 'Simpan Perubahan ke Google Sheets?',
+      description:
+        'Data pelanggan pada tab Google Sheets tujuan akan diperbarui agar sesuai dengan data di aplikasi Admin saat ini.',
+      details: [
+        `Spreadsheet: ${linkedSheet.title}`,
+        `Tab Sheet tujuan: ${effectiveTabName}`,
+        `Jumlah data: ${rows.length} baris pelanggan`,
+      ],
+      confirmLabel: 'Ya, Simpan ke Google Sheets',
+      action: async () => {
+        setIsSheetBusy(true);
+        setSheetActionError(null);
+        setSheetActionSuccess(null);
+        try {
+          const result = await syncAllRowsToGoogleSheet(
+            token,
+            linkedSheet.spreadsheetId,
+            effectiveTabName,
+            rows,
+            activeTariff,
+            activeFineConfig,
+            activeAdminFeeConfig
+          );
+          const nowLabel = new Date().toLocaleTimeString('id-ID', {
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+          setLinkedSheet({
+            spreadsheetId: result.metadata.spreadsheetId,
+            title: result.metadata.title,
+            sheetName: result.sheetName,
+            sheets: result.metadata.sheets,
+            lastSyncedAt: nowLabel,
+          });
+          setSheetActionSuccess(
+            `Tersimpan ${result.syncedCount} pelanggan ke tab "${result.sheetName}".`
+          );
+          setStatusBanner({
+            type: 'success',
+            text: `Data ${result.syncedCount} pelanggan berhasil disimpan ke Google Sheets "${result.metadata.title}" (tab "${result.sheetName}").`,
+          });
+        } catch (err) {
+          handleGoogleSheetsError(
+            err,
+            'Gagal menyimpan data ke Google Sheets.'
+          );
+        } finally {
+          setIsSheetBusy(false);
+        }
+      },
+    });
+  };
+
+  const handleCreateNewSpreadsheet = () => {
+    const token = googleToken || getCachedGoogleAccessToken();
+    if (!token) {
+      setShowGoogleSheetsModal(true);
+      setGoogleAuthError('Masuk dengan Google untuk membuat Google Spreadsheet baru.');
+      return;
+    }
+
+    const hasExistingWorkbook = Boolean(workbook && rows.length > 0);
+    setConfirmState({
+      title: hasExistingWorkbook
+        ? 'Buat Google Spreadsheet Baru dari Data Ini?'
+        : 'Buat Google Spreadsheet Baru (400 Pelanggan)?',
+      description: hasExistingWorkbook
+        ? 'Aplikasi akan membuat file Google Sheets baru di akun Google Anda dan menyalin seluruh data pelanggan dari buku saat ini.'
+        : 'Aplikasi akan membuat file Google Sheets baru berisi 400 baris pelanggan (TTM-001 s.d. TTM-400) lengkap dengan rumus tagihan otomatis.',
+      details: hasExistingWorkbook
+        ? [
+            `Judul Spreadsheet: ${workbook?.title || newTitle}`,
+            `Jumlah Periode: ${workbook?.periodes.length || 1} tab`,
+            `Periode Aktif: ${activePeriode} (${rows.length} pelanggan)`,
+          ]
+        : [
+            `Judul Spreadsheet: ${newTitle}`,
+            `Periode awal: ${defaultPeriode}`,
+            `Kapasitas awal: 400 pelanggan`,
+          ],
+      confirmLabel: 'Ya, Buat Google Sheets',
+      action: async () => {
+        setIsSheetBusy(true);
+        setSheetActionError(null);
+        setSheetActionSuccess(null);
+        try {
+          if (workbook && rows.length > 0) {
+            const created = await createWorkbookSpreadsheet(
+              token,
+              workbook,
+              activeTariff,
+              activeFineConfig,
+              activeAdminFeeConfig
+            );
+            const nowLabel = new Date().toLocaleTimeString('id-ID', {
+              hour: '2-digit',
+              minute: '2-digit',
+            });
+            setLinkedSheet({
+              spreadsheetId: created.metadata.spreadsheetId,
+              title: created.metadata.title,
+              sheetName: created.activeSheetName,
+              sheets: created.metadata.sheets,
+              lastSyncedAt: nowLabel,
+            });
+            setShowGoogleSheetsModal(false);
+            setStatusBanner({
+              type: 'success',
+              text: `Google Spreadsheet baru "${created.metadata.title}" berhasil dibuat dan terhubung.`,
+            });
+          } else {
+            const created = await createTTM400Spreadsheet(
+              token,
+              newTitle,
+              defaultPrice,
+              defaultPeriode,
+              activeTariff,
+              activeFineConfig,
+              activeAdminFeeConfig
+            );
+            onUpdateWorkbook(
+              create400CustomerWorkbook(
+                created.metadata.title,
+                defaultPrice,
+                defaultPeriode
+              )
+            );
+            const nowLabel = new Date().toLocaleTimeString('id-ID', {
+              hour: '2-digit',
+              minute: '2-digit',
+            });
+            setLinkedSheet({
+              spreadsheetId: created.metadata.spreadsheetId,
+              title: created.metadata.title,
+              sheetName: created.sheetName,
+              sheets: created.metadata.sheets,
+              lastSyncedAt: nowLabel,
+            });
+            setShowGoogleSheetsModal(false);
+            setStatusBanner({
+              type: 'success',
+              text: `Google Spreadsheet baru "${created.metadata.title}" (400 pelanggan) berhasil dibuat.`,
+            });
+          }
+        } catch (err) {
+          handleGoogleSheetsError(
+            err,
+            'Gagal membuat Google Spreadsheet baru.'
+          );
+        } finally {
+          setIsSheetBusy(false);
+        }
+      },
+    });
+  };
+
   // Excel-like keyboard navigation across grid cells
   const handleCellKeyDown = (
     e: React.KeyboardEvent<HTMLInputElement | HTMLSelectElement>,
@@ -710,6 +1106,23 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setSheetActionError(null);
+                setShowGoogleSheetsModal(true);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 ${
+                linkedSheet && googleToken
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                  : 'border-emerald-200 bg-white text-emerald-800 hover:bg-emerald-50'
+              }`}
+            >
+              <Cloud className="h-3.5 w-3.5" />
+              <span>
+                {linkedSheet ? `Google Sheets: ${linkedSheet.title}` : 'Hubungkan Google Sheets'}
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => setShowAdminAccessModal(true)}
@@ -884,6 +1297,45 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
           onClose={() => setShowAdminAccessModal(false)}
           onAccountsUpdated={onAuthConfigUpdated}
         />
+
+        <GoogleSheetsModal
+          isOpen={showGoogleSheetsModal}
+          onClose={() => setShowGoogleSheetsModal(false)}
+          googleUser={googleUser}
+          googleToken={googleToken}
+          isSigningIn={isGoogleSigningIn}
+          authError={googleAuthError}
+          onGoogleSignIn={handleGoogleSignIn}
+          onGoogleSignOut={handleGoogleSignOut}
+          linkedSheet={linkedSheet}
+          hasWorkbook={false}
+          workbookTitle={newTitle}
+          workbookRowCount={0}
+          activePeriode={defaultPeriode}
+          isBusy={isSheetBusy}
+          actionError={sheetActionError}
+          actionSuccess={sheetActionSuccess}
+          onInspectSpreadsheet={handleInspectSpreadsheet}
+          onLoadFromSheetTab={handleLoadFromSheetTab}
+          onSyncWorkbookToSheet={handleSyncWorkbookToSheet}
+          onCreateNewSpreadsheet={handleCreateNewSpreadsheet}
+          onUnlinkSheet={() => {
+            setLinkedSheet(null);
+            setSheetActionSuccess(null);
+          }}
+        />
+
+        <ConfirmModal
+          isOpen={Boolean(confirmState)}
+          title={confirmState?.title || ''}
+          description={confirmState?.description || ''}
+          details={confirmState?.details}
+          confirmLabel={confirmState?.confirmLabel}
+          variant={confirmState?.variant}
+          isLoading={isMutating}
+          onConfirm={executeConfirm}
+          onCancel={() => setConfirmState(null)}
+        />
       </div>
     );
   }
@@ -959,15 +1411,55 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
               Klik tombol bagikan ke pelanggan untuk meng update data
             </span>
             {/* Baris 1: Aksi Utama */}
-            <button
-              type="button"
-              onClick={handlePublishPublic}
-              disabled={rows.length === 0 || isPublishing}
-              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
-            >
-              <Globe className="h-4 w-4 shrink-0" />
-              <span>{isPublishing ? 'Membagikan...' : 'Bagikan ke Pelanggan'}</span>
-            </button>
+            <div className="flex flex-col gap-1.5 sm:flex-row">
+              <button
+                type="button"
+                onClick={handlePublishPublic}
+                disabled={rows.length === 0 || isPublishing}
+                className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+              >
+                <Globe className="h-4 w-4 shrink-0" />
+                <span>{isPublishing ? 'Membagikan...' : 'Bagikan ke Pelanggan'}</span>
+              </button>
+
+              {linkedSheet && googleToken ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSyncWorkbookToSheet(activePeriode)}
+                    disabled={rows.length === 0 || isSheetBusy}
+                    className="inline-flex h-10 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 text-xs sm:text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <Cloud className="h-4 w-4 shrink-0" />
+                    <span>{isSheetBusy ? 'Menyimpan...' : 'Simpan ke Sheets'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSheetActionError(null);
+                      setShowGoogleSheetsModal(true);
+                    }}
+                    title="Pengaturan Google Sheets"
+                    aria-label="Pengaturan Google Sheets"
+                    className="inline-flex h-10 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
+                  >
+                    <FileSpreadsheet className="h-4 w-4" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSheetActionError(null);
+                    setShowGoogleSheetsModal(true);
+                  }}
+                  className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 text-xs sm:text-sm font-bold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
+                >
+                  <Cloud className="h-4 w-4 shrink-0" />
+                  <span>{linkedSheet ? 'Sinkronkan Sheets' : 'Google Sheets'}</span>
+                </button>
+              )}
+            </div>
 
             {/* Baris 2: Laporan & Excel */}
             <div className="grid grid-cols-3 gap-1.5">
@@ -2152,6 +2644,33 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
         currentAdminEmail={adminEmail}
         onClose={() => setShowAdminAccessModal(false)}
         onAccountsUpdated={onAuthConfigUpdated}
+      />
+
+      <GoogleSheetsModal
+        isOpen={showGoogleSheetsModal}
+        onClose={() => setShowGoogleSheetsModal(false)}
+        googleUser={googleUser}
+        googleToken={googleToken}
+        isSigningIn={isGoogleSigningIn}
+        authError={googleAuthError}
+        onGoogleSignIn={handleGoogleSignIn}
+        onGoogleSignOut={handleGoogleSignOut}
+        linkedSheet={linkedSheet}
+        hasWorkbook={true}
+        workbookTitle={workbook.title}
+        workbookRowCount={rows.length}
+        activePeriode={activePeriode}
+        isBusy={isSheetBusy}
+        actionError={sheetActionError}
+        actionSuccess={sheetActionSuccess}
+        onInspectSpreadsheet={handleInspectSpreadsheet}
+        onLoadFromSheetTab={handleLoadFromSheetTab}
+        onSyncWorkbookToSheet={handleSyncWorkbookToSheet}
+        onCreateNewSpreadsheet={handleCreateNewSpreadsheet}
+        onUnlinkSheet={() => {
+          setLinkedSheet(null);
+          setSheetActionSuccess(null);
+        }}
       />
 
       {/* Edit Meteran & Data Pelanggan Modal */}

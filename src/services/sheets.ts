@@ -1497,6 +1497,308 @@ export async function deleteSheetRow(
   });
 }
 
+export async function createWorkbookSpreadsheet(
+  accessToken: string,
+  dataset: SandboxDataset,
+  tariff: TierTariffConfig = DEFAULT_TIER_TARIFF,
+  fineConfig: FineConfig = DEFAULT_FINE_CONFIG,
+  adminFeeConfig: AdminFeeConfig = DEFAULT_ADMIN_FEE_CONFIG
+): Promise<{
+  metadata: SheetMetadata;
+  activeSheetName: string;
+  mapping: ColumnMapping;
+}> {
+  const periodes =
+    dataset.periodes.length > 0 ? dataset.periodes : [getCurrentIndonesianPeriode()];
+
+  const created = await sheetsFetch(SHEETS_API_BASE, accessToken, {
+    method: 'POST',
+    body: JSON.stringify({
+      properties: {
+        title: dataset.title.trim() || 'PAMSIMAS Digital - Pencatat Meteran',
+      },
+      sheets: periodes.map((periodeName) => {
+        const count = (dataset.sheetsByName[periodeName] || []).length;
+        return {
+          properties: {
+            title: periodeName.slice(0, 99),
+            gridProperties: {
+              rowCount: Math.max(100, count + 50),
+              columnCount: 16,
+              frozenRowCount: 1,
+            },
+          },
+        };
+      }),
+    }),
+  });
+
+  const spreadsheetId: string = created.spreadsheetId;
+  const createdSheets: Array<{ sheetId: number; title: string }> = (
+    created.sheets || []
+  ).map((s: any) => ({
+    sheetId: s.properties?.sheetId ?? 0,
+    title: s.properties?.title ?? '',
+  }));
+
+  const dataEntries: Array<{ range: string; values: Array<Array<string | number>> }> =
+    [];
+  const formatRequests: any[] = [];
+
+  for (const sheetMeta of createdSheets) {
+    const rawRows = dataset.sheetsByName[sheetMeta.title] || [];
+    const normalizedRows = rawRows.map((row, idx) => ({
+      ...row,
+      sheetRowNumber: idx + 2,
+    }));
+    const escaped = sheetMeta.title.replace(/'/g, "''");
+    const lastRow = Math.max(2, normalizedRows.length + 1);
+    const allValues: Array<Array<string | number>> = [
+      STANDARD_HEADERS,
+      ...normalizedRows.map((row) =>
+        buildSheetRowValues(row, DEFAULT_MAPPING, tariff, fineConfig, adminFeeConfig)
+      ),
+    ];
+
+    dataEntries.push({
+      range: `'${escaped}'!A1:O${lastRow}`,
+      values: allValues,
+    });
+
+    formatRequests.push(
+      {
+        repeatCell: {
+          range: {
+            sheetId: sheetMeta.sheetId,
+            startRowIndex: 0,
+            endRowIndex: 1,
+            startColumnIndex: 0,
+            endColumnIndex: 15,
+          },
+          cell: {
+            userEnteredFormat: {
+              backgroundColor: { red: 0.114, green: 0.306, blue: 0.847 },
+              textFormat: {
+                foregroundColor: { red: 1, green: 1, blue: 1 },
+                bold: true,
+                fontSize: 10,
+              },
+              horizontalAlignment: 'CENTER',
+              verticalAlignment: 'MIDDLE',
+            },
+          },
+          fields:
+            'userEnteredFormat(backgroundColor,textFormat,horizontalAlignment,verticalAlignment)',
+        },
+      },
+      {
+        repeatCell: {
+          range: {
+            sheetId: sheetMeta.sheetId,
+            startRowIndex: 1,
+            endRowIndex: lastRow,
+            startColumnIndex: 7,
+            endColumnIndex: 12,
+          },
+          cell: {
+            userEnteredFormat: {
+              numberFormat: {
+                type: 'NUMBER',
+                pattern: '#,##0',
+              },
+            },
+          },
+          fields: 'userEnteredFormat.numberFormat',
+        },
+      }
+    );
+  }
+
+  await sheetsFetch(`${SHEETS_API_BASE}/${spreadsheetId}/values:batchUpdate`, accessToken, {
+    method: 'POST',
+    body: JSON.stringify({
+      valueInputOption: 'USER_ENTERED',
+      data: dataEntries,
+    }),
+  });
+
+  if (formatRequests.length > 0) {
+    await sheetsFetch(`${SHEETS_API_BASE}/${spreadsheetId}:batchUpdate`, accessToken, {
+      method: 'POST',
+      body: JSON.stringify({ requests: formatRequests }),
+    });
+  }
+
+  const metadata = await getSpreadsheetMetadata(accessToken, spreadsheetId);
+  const activeSheetName =
+    metadata.sheets.find((s) => s.title === dataset.activePeriode)?.title ||
+    metadata.sheets[0]?.title ||
+    periodes[0];
+
+  return {
+    metadata,
+    activeSheetName,
+    mapping: DEFAULT_MAPPING,
+  };
+}
+
+export async function syncAllRowsToGoogleSheet(
+  accessToken: string,
+  spreadsheetId: string,
+  targetSheetName: string,
+  rows: MeterRecord[],
+  tariff: TierTariffConfig = DEFAULT_TIER_TARIFF,
+  fineConfig: FineConfig = DEFAULT_FINE_CONFIG,
+  adminFeeConfig: AdminFeeConfig = DEFAULT_ADMIN_FEE_CONFIG
+): Promise<{
+  metadata: SheetMetadata;
+  sheetId: number;
+  sheetName: string;
+  syncedCount: number;
+}> {
+  let metadata = await getSpreadsheetMetadata(accessToken, spreadsheetId);
+  let targetSheet = metadata.sheets.find((s) => s.title === targetSheetName);
+
+  // If the target period tab does not exist yet in the spreadsheet, create it safely
+  if (!targetSheet) {
+    const addRes = await sheetsFetch(
+      `${SHEETS_API_BASE}/${spreadsheetId}:batchUpdate`,
+      accessToken,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          requests: [
+            {
+              addSheet: {
+                properties: {
+                  title: targetSheetName.slice(0, 99),
+                  gridProperties: {
+                    rowCount: Math.max(100, rows.length + 50),
+                    columnCount: 16,
+                    frozenRowCount: 1,
+                  },
+                },
+              },
+            },
+          ],
+        }),
+      }
+    );
+
+    const addedProps = addRes?.replies?.[0]?.addSheet?.properties;
+    const newSheetId: number = addedProps?.sheetId ?? 0;
+
+    await sheetsFetch(`${SHEETS_API_BASE}/${spreadsheetId}:batchUpdate`, accessToken, {
+      method: 'POST',
+      body: JSON.stringify({
+        requests: [
+          {
+            repeatCell: {
+              range: {
+                sheetId: newSheetId,
+                startRowIndex: 0,
+                endRowIndex: 1,
+                startColumnIndex: 0,
+                endColumnIndex: 15,
+              },
+              cell: {
+                userEnteredFormat: {
+                  backgroundColor: { red: 0.114, green: 0.306, blue: 0.847 },
+                  textFormat: {
+                    foregroundColor: { red: 1, green: 1, blue: 1 },
+                    bold: true,
+                    fontSize: 10,
+                  },
+                  horizontalAlignment: 'CENTER',
+                  verticalAlignment: 'MIDDLE',
+                },
+              },
+              fields:
+                'userEnteredFormat(backgroundColor,textFormat,horizontalAlignment,verticalAlignment)',
+            },
+          },
+        ],
+      }),
+    });
+
+    metadata = await getSpreadsheetMetadata(accessToken, spreadsheetId);
+    targetSheet =
+      metadata.sheets.find((s) => s.title === targetSheetName.slice(0, 99)) ||
+      metadata.sheets[0];
+  }
+
+  if (!targetSheet) {
+    throw new Error('Tab sheet tujuan tidak ditemukan pada Google Spreadsheet.');
+  }
+
+  const normalizedRows: MeterRecord[] = rows.map((row, idx) => ({
+    ...row,
+    sheetRowNumber: idx + 2,
+  }));
+
+  const neededRowCount = Math.max(normalizedRows.length + 10, 50);
+  if (neededRowCount > targetSheet.rowCount) {
+    await sheetsFetch(`${SHEETS_API_BASE}/${spreadsheetId}:batchUpdate`, accessToken, {
+      method: 'POST',
+      body: JSON.stringify({
+        requests: [
+          {
+            appendDimension: {
+              sheetId: targetSheet.sheetId,
+              dimension: 'ROWS',
+              length: neededRowCount - targetSheet.rowCount + 20,
+            },
+          },
+        ],
+      }),
+    });
+  }
+
+  const escaped = targetSheet.title.replace(/'/g, "''");
+  const allValues: Array<Array<string | number>> = [
+    STANDARD_HEADERS,
+    ...normalizedRows.map((row) =>
+      buildSheetRowValues(row, DEFAULT_MAPPING, tariff, fineConfig, adminFeeConfig)
+    ),
+  ];
+
+  const lastRow = Math.max(1, allValues.length);
+  const encodedWriteRange = encodeURIComponent(`'${escaped}'!A1:O${lastRow}`);
+  await sheetsFetch(
+    `${SHEETS_API_BASE}/${spreadsheetId}/values/${encodedWriteRange}?valueInputOption=USER_ENTERED`,
+    accessToken,
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        range: `'${escaped}'!A1:O${lastRow}`,
+        majorDimension: 'ROWS',
+        values: allValues,
+      }),
+    }
+  );
+
+  // Clear leftover rows if the sheet previously had more rows than current workbook
+  const clearStartRow = allValues.length + 1;
+  const maxExistingRows = Math.max(targetSheet.rowCount, clearStartRow);
+  if (clearStartRow <= maxExistingRows) {
+    const encodedClearRange = encodeURIComponent(
+      `'${escaped}'!A${clearStartRow}:O${maxExistingRows}`
+    );
+    await sheetsFetch(
+      `${SHEETS_API_BASE}/${spreadsheetId}/values/${encodedClearRange}:clear`,
+      accessToken,
+      { method: 'POST' }
+    );
+  }
+
+  return {
+    metadata,
+    sheetId: targetSheet.sheetId,
+    sheetName: targetSheet.title,
+    syncedCount: normalizedRows.length,
+  };
+}
+
 export function matchMeterNumber(candidate: string, query: string): boolean {
   const normCandidate = candidate.trim().toUpperCase();
   const normQuery = query.trim().toUpperCase();
