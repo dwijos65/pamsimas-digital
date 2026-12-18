@@ -95,6 +95,22 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
   const [isMutating, setIsMutating] = useState(false);
   const [showDomainGuide, setShowDomainGuide] = useState(false);
 
+  const formatSellerError = (err: unknown, fallback: string): string => {
+    const raw = err instanceof Error ? err.message : fallback;
+    if (raw.startsWith('{') && raw.includes('"error"')) {
+      try {
+        const parsed = JSON.parse(raw) as { error?: string };
+        if (parsed.error && parsed.error.includes('Missing or insufficient permissions')) {
+          return 'Izin akses database belum sesuai untuk akun ini. Coba klik Muat Ulang atau keluar lalu masuk lagi dengan akun Penjual.';
+        }
+        return parsed.error || fallback;
+      } catch {
+        return raw;
+      }
+    }
+    return raw;
+  };
+
   const loadDashboard = useCallback(async () => {
     setIsLoadingData(true);
     setDataError(null);
@@ -103,7 +119,7 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
       setBundle(next);
     } catch (err) {
       setDataError(
-        err instanceof Error ? err.message : 'Gagal memuat daftar kode aktivasi & pembeli.'
+        formatSellerError(err, 'Gagal memuat daftar kode aktivasi & pembeli.')
       );
     } finally {
       setIsLoadingData(false);
@@ -206,7 +222,7 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
       await loadDashboard();
     } catch (err) {
       setIssueError(
-        err instanceof Error ? err.message : 'Gagal membuat kode aktivasi baru.'
+        formatSellerError(err, 'Gagal membuat kode aktivasi baru.')
       );
     } finally {
       setIsIssuing(false);
@@ -327,7 +343,7 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
       setConfirmAction(null);
     } catch (err) {
       setDataError(
-        err instanceof Error ? err.message : 'Operasi gagal dijalankan.'
+        formatSellerError(err, 'Operasi gagal dijalankan.')
       );
       setConfirmAction(null);
     } finally {
@@ -601,10 +617,10 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
           {issueError && (
             <div
               role="alert"
-              className="mt-3 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800"
+              className="mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800"
             >
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{issueError}</span>
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span className="min-w-0 break-words">{issueError}</span>
             </div>
           )}
 
@@ -709,10 +725,10 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
           {dataError && (
             <div
               role="alert"
-              className="m-4 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800"
+              className="m-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800"
             >
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{dataError}</span>
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span className="min-w-0 break-words">{dataError}</span>
             </div>
           )}
 

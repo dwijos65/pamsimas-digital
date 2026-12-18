@@ -187,7 +187,7 @@ service cloud.firestore {
     // Seller Admins Registry
     match /admins/{uid} {
       allow get: if isValidId(uid) && isSeller();
-      allow list: if isSeller() && resource.data.role == 'seller';
+      allow list: if isSeller();
       allow create: if isValidId(uid) && isSeller() && isValidAdminUser(incoming()) &&
         incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(uid) && isSeller() && isValidAdminUser(incoming()) &&
@@ -201,7 +201,7 @@ service cloud.firestore {
     match /activationCodes/{codeKey} {
       // Exact-key lookup only (buyer checks if code is unused and reads boundVillageName)
       allow get: if isValidCodeKey(codeKey);
-      allow list: if isSeller() && resource.data.code is string;
+      allow list: if isSeller();
 
       allow create: if isSeller() &&
         isValidCodeKey(codeKey) &&
@@ -251,7 +251,7 @@ service cloud.firestore {
     // Seller Private Notes per Code
     match /sellerNotes/{codeKey} {
       allow get: if isValidCodeKey(codeKey) && isSeller();
-      allow list: if isSeller() && resource.data.createdByUid is string;
+      allow list: if isSeller();
       allow create: if isSeller() &&
         isValidCodeKey(codeKey) &&
         isValidSellerNote(incoming()) &&
