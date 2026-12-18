@@ -7,6 +7,7 @@ import {
   type User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { mapFirebaseAuthError } from './authErrorHelper';
 
 export const GOOGLE_SHEETS_SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets',
@@ -71,6 +72,11 @@ export async function signInWithGoogleSheets(): Promise<{
       user: result.user,
       accessToken: cachedAccessToken,
     };
+  } catch (err) {
+    throw mapFirebaseAuthError(
+      err,
+      'Gagal masuk dengan Google. Pastikan pop-up diizinkan lalu coba lagi.'
+    );
   } finally {
     isSigningIn = false;
   }

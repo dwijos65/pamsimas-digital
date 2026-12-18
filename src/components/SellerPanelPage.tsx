@@ -3,7 +3,10 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
+  ExternalLink,
+  Globe,
   KeyRound,
   LogOut,
   Plus,
@@ -15,6 +18,13 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
+import {
+  FIREBASE_PROJECT_ID,
+  getCurrentAppHostname,
+  getFirebaseConsoleLinks,
+  TARGET_SELLER_EMAIL,
+  TARGET_VERCEL_DOMAIN,
+} from '../services/authErrorHelper';
 import type { User as FirebaseUser } from 'firebase/auth';
 import {
   checkIsCurrentUserSeller,
@@ -83,6 +93,7 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmAction, setConfirmAction] = useState<ConfirmActionState | null>(null);
   const [isMutating, setIsMutating] = useState(false);
+  const [showDomainGuide, setShowDomainGuide] = useState(false);
 
   const loadDashboard = useCallback(async () => {
     setIsLoadingData(true);
@@ -402,6 +413,12 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
   }
 
   const previewSlug = villageName.trim() ? slugifyVillageName(villageName) : 'nama-desa';
+  const currentHostname = getCurrentAppHostname();
+  const domainToCopy =
+    currentHostname && !currentHostname.includes('ais-dev') && !currentHostname.includes('ais-pre')
+      ? currentHostname
+      : TARGET_VERCEL_DOMAIN;
+  const consoleLinks = getFirebaseConsoleLinks(FIREBASE_PROJECT_ID);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -866,6 +883,177 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
             Penonaktifan langsung memblokir penulisan data ruang kerja pembeli dan menutup akses tagihan warga untuk desa terkait.
           </span>
         </div>
+
+        {/* Panduan Setup Domain Vercel & Pindah Akun Firebase (Khusus Penjual) */}
+        <section className="mt-6 rounded-2xl border border-slate-200 bg-white">
+          <button
+            type="button"
+            onClick={() => setShowDomainGuide((prev) => !prev)}
+            aria-expanded={showDomainGuide}
+            className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left hover:bg-slate-50/70 sm:px-6"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-blue-700">
+                <Globe className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-slate-900 sm:text-base">
+                  Setup Domain Vercel &amp; Pindah Akun ({TARGET_SELLER_EMAIL})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Langkah mendaftarkan {TARGET_VERCEL_DOMAIN} di Firebase agar login &amp; Google Sheets berjalan gratis tanpa billing.
+                </p>
+              </div>
+            </div>
+            <ChevronDown
+              className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${
+                showDomainGuide ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {showDomainGuide && (
+            <div className="border-t border-slate-200 px-5 py-5 sm:px-6">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <p className="text-xs font-semibold text-slate-600">
+                    Domain untuk Authorized domains Firebase
+                  </p>
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <code className="font-mono-num flex-1 truncate rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-900">
+                      {domainToCopy}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyText('guide-domain', domainToCopy)}
+                      className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      {copiedId === 'guide-domain' ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-700" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {copiedId === 'guide-domain' ? 'Tersalin' : 'Salin Domain'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-xs font-semibold text-slate-600">
+                    ID Proyek Firebase Aktif
+                  </p>
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <code className="font-mono-num flex-1 truncate rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-900">
+                      {FIREBASE_PROJECT_ID || '-'}
+                    </code>
+                    {FIREBASE_PROJECT_ID && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyText('guide-project', FIREBASE_PROJECT_ID)
+                        }
+                        className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        {copiedId === 'guide-project' ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-700" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {copiedId === 'guide-project' ? 'Tersalin' : 'Salin ID'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-5 divide-y divide-slate-200 border-t border-slate-200 text-xs text-slate-700">
+                <div className="flex flex-col gap-2 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="font-bold text-slate-900">
+                      01. Alih Kepemilikan ke {TARGET_SELLER_EMAIL}
+                    </p>
+                    <p className="mt-0.5 text-slate-600">
+                      Tambahkan {TARGET_SELLER_EMAIL} sebagai <span className="font-semibold">Owner</span> di Users &amp; permissions agar seluruh pengaturan Firebase &amp; Google Cloud bisa dikelola langsung dari akun tersebut.
+                    </p>
+                  </div>
+                  <a
+                    href={consoleLinks.usersPermissions}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 self-start rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:self-center"
+                  >
+                    <span>Users &amp; Permissions</span>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </div>
+
+                <div className="flex flex-col gap-2 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="font-bold text-slate-900">
+                      02. Daftarkan Domain {domainToCopy}
+                    </p>
+                    <p className="mt-0.5 text-slate-600">
+                      Buka Authentication → Settings → Authorized domains → Add domain, lalu tempel <span className="font-mono-num font-semibold">{domainToCopy}</span> (tanpa https://).
+                    </p>
+                  </div>
+                  <a
+                    href={consoleLinks.authorizedDomains}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 self-start rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-800 hover:bg-blue-100 sm:self-center"
+                  >
+                    <span>Authorized Domains</span>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </div>
+
+                <div className="flex flex-col gap-2 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="font-bold text-slate-900">
+                      03. Aktifkan Login Google &amp; Email/Password
+                    </p>
+                    <p className="mt-0.5 text-slate-600">
+                      Di Sign-in method, pastikan <span className="font-semibold">Google</span> dan <span className="font-semibold">Email/Password</span> aktif agar kode aktivasi pembeli dan login penjual berjalan normal.
+                    </p>
+                  </div>
+                  <a
+                    href={consoleLinks.signInProviders}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 self-start rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:self-center"
+                  >
+                    <span>Sign-in Method</span>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </div>
+
+                <div className="flex flex-col gap-2 pt-3.5 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="font-bold text-slate-900">
+                      04. Deploy Gratis lewat GitHub → Vercel (Tanpa Billing)
+                    </p>
+                    <p className="mt-0.5 text-slate-600">
+                      Push pembaruan ke GitHub agar Vercel otomatis memperbarui website secara gratis tanpa perlu klik Publish AI Studio. Jika email lain diblokir di Google Sheets, tambahkan ke Test users.
+                    </p>
+                  </div>
+                  <a
+                    href={consoleLinks.oauthAudience}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 self-start rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:self-center"
+                  >
+                    <span>Test Users Sheets</span>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
       </main>
 
       <ConfirmModal

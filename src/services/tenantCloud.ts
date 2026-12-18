@@ -26,6 +26,7 @@ import {
   isSellerUser,
   OperationType,
 } from './firebase';
+import { mapFirebaseAuthError } from './authErrorHelper';
 import type {
   AdminFeeConfig,
   ComputedMeterRow,
@@ -190,47 +191,20 @@ function sanitizeRowForFirestore(row: MeterRecord, idx: number): MeterRecord {
   };
 }
 
-function mapFirebaseAuthError(err: unknown, fallback: string): Error {
-  const code =
-    err && typeof err === 'object' && 'code' in err
-      ? String((err as { code?: unknown }).code || '')
-      : '';
-  if (code === 'auth/operation-not-allowed') {
-    return new Error(
-      'Penyedia login Email/Password belum diaktifkan di Firebase Console. Penjual perlu membuka Firebase Console -> Authentication -> Sign-in method dan mengaktifkan "Email/Password".'
-    );
-  }
-  if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
-    return new Error('Email atau passcode Admin tidak cocok.');
-  }
-  if (code === 'auth/user-not-found') {
-    return new Error(
-      'Akun Email Admin belum terdaftar. Jika Anda pembeli baru, gunakan tab "Aktivasi Pembeli".'
-    );
-  }
-  if (code === 'auth/email-already-in-use') {
-    return new Error(
-      'Email ini sudah terdaftar pada ruang kerja Admin. Silakan masuk melalui tab "Masuk Admin".'
-    );
-  }
-  if (code === 'auth/weak-password') {
-    return new Error('Passcode terlalu lemah. Gunakan minimal 6 karakter.');
-  }
-  if (code === 'auth/invalid-email') {
-    return new Error('Format alamat email tidak valid.');
-  }
-  if (code === 'auth/too-many-requests') {
-    return new Error('Terlalu banyak percobaan masuk. Tunggu beberapa saat lalu coba lagi.');
-  }
-  return err instanceof Error ? err : new Error(fallback);
-}
-
 // --- Seller Authentication & Dashboard Operations ---
 
 export async function signInSellerWithGoogle(): Promise<FirebaseUser> {
   const provider = new FirebaseGoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
-  const cred = await firebaseSignInWithPopup(auth, provider);
+  let cred;
+  try {
+    cred = await firebaseSignInWithPopup(auth, provider);
+  } catch (err) {
+    throw mapFirebaseAuthError(
+      err,
+      'Gagal masuk dengan akun Google Penjual. Pastikan domain terdaftar dan pop-up diizinkan.'
+    );
+  }
   const user = cred.user;
   if (!isSellerUser(user)) {
     const adminRef = doc(db, 'admins', user.uid);
