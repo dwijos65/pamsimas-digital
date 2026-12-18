@@ -49,6 +49,9 @@ interface RoleLoginPortalProps {
     passcode: string;
     displayName?: string;
   }) => Promise<void>;
+  initialTreasurerCode?: string;
+  isCurrentlySignedInAsAdmin?: boolean;
+  onCancelTreasurerInvite?: () => void;
   onOpenSellerPanel: () => void;
   onOpenGuide: () => void;
   onClearErrors?: () => void;
@@ -93,6 +96,9 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
   onActivateBuyer,
   onTreasurerLogin,
   onActivateTreasurer,
+  initialTreasurerCode = '',
+  isCurrentlySignedInAsAdmin = false,
+  onCancelTreasurerInvite,
   onOpenSellerPanel,
   onOpenGuide,
   onClearErrors,
@@ -147,7 +153,7 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
   // Support deep links ?aktivasi=CODE and ?bendahara=CODE
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const treasurerParam = params.get('bendahara');
+    const treasurerParam = initialTreasurerCode || params.get('bendahara') || '';
     if (treasurerParam) {
       const normalized = normalizeActivationCode(treasurerParam);
       if (normalized) {
@@ -167,7 +173,7 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
         void handleVerifyCode(normalized);
       }
     }
-  }, []);
+  }, [initialTreasurerCode]);
 
   const handleCustomerSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -552,6 +558,11 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
               </div>
 
               <form onSubmit={handleTreasurerSubmit} className="mt-3 space-y-2">
+                {treasurerSubMode === 'activate' && isCurrentlySignedInAsAdmin && (
+                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-snug text-amber-900">
+                    Perangkat ini sedang masuk sebagai Admin. Gunakan <strong>email &amp; passcode khusus Bendahara</strong> (berbeda dari email Admin) untuk mengaktifkan akun ini.
+                  </p>
+                )}
                 {treasurerSubMode === 'activate' && (
                   <>
                     <div className="flex gap-1.5">
@@ -669,10 +680,11 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                     setShowTreasurerMode(false);
                     setTreasurerError(null);
                     onClearErrors?.();
+                    onCancelTreasurerInvite?.();
                   }}
                   className="inline-flex h-8 w-full items-center justify-center text-xs font-semibold text-slate-500 hover:text-slate-900"
                 >
-                  Kembali ke halaman awal
+                  {isCurrentlySignedInAsAdmin ? 'Kembali ke Admin' : 'Kembali ke halaman awal'}
                 </button>
               </form>
             </section>

@@ -137,6 +137,25 @@ export default function App() {
     return params.get('panel') === 'seller';
   });
 
+  const [pendingTreasurerInviteCode, setPendingTreasurerInviteCode] = useState<string>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return (params.get('bendahara') || '').trim();
+  });
+
+  const clearBendaharaQueryParam = useCallback(() => {
+    setPendingTreasurerInviteCode('');
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('bendahara')) {
+        url.searchParams.delete('bendahara');
+        const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+        window.history.replaceState({}, '', nextUrl || '/');
+      }
+    } catch {
+      // ignore URL errors
+    }
+  }, []);
+
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('page') === 'admin') {
@@ -637,6 +656,7 @@ export default function App() {
       setActiveTenant(tenant);
       setAdminEmail(membership.email || user.email || params.email);
       setUserRole('admin');
+      clearBendaharaQueryParam();
       setActiveTab('treasurer');
       if (tenant.status === 'active') {
         setIsLoadingCloudWorkbook(true);
@@ -970,7 +990,7 @@ export default function App() {
     );
   }
 
-  if (userRole === 'guest' && activeTab !== 'guide') {
+  if ((userRole === 'guest' && activeTab !== 'guide') || Boolean(pendingTreasurerInviteCode)) {
     return (
       <RoleLoginPortal
         authConfig={authConfig}
@@ -986,6 +1006,9 @@ export default function App() {
         onActivateBuyer={handleActivateBuyer}
         onTreasurerLogin={handleTreasurerLogin}
         onActivateTreasurer={handleActivateTreasurer}
+        initialTreasurerCode={pendingTreasurerInviteCode}
+        isCurrentlySignedInAsAdmin={userRole === 'admin' && staffRole === 'owner'}
+        onCancelTreasurerInvite={clearBendaharaQueryParam}
         onOpenSellerPanel={() => setShowSellerPanel(true)}
         onOpenGuide={() => setActiveTab('guide')}
         onClearErrors={() => setRoleError(null)}

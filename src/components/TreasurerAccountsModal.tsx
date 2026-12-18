@@ -243,7 +243,7 @@ export const TreasurerAccountsModal: React.FC<TreasurerAccountsModalProps> = ({
                     onChange={(e) => setNewName(e.target.value)}
                     placeholder="Nama Bendahara (mis. Ibu Siti Aminah)"
                     maxLength={120}
-                    className="h-10 flex-1 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+                    className="h-10 min-h-[40px] w-full shrink-0 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none sm:flex-1"
                   />
                   <button
                     type="submit"
@@ -335,6 +335,9 @@ export const TreasurerAccountsModal: React.FC<TreasurerAccountsModalProps> = ({
                   <h3 className="text-sm font-bold text-slate-900">
                     Daftar Kode Undangan ({invites.length})
                   </h3>
+                  <p className="mt-1 text-[11px] leading-snug text-slate-500">
+                    Kirim link ke HP Bendahara (atau buka di mode Samaran / setelah Keluar dari Admin jika ingin mencoba di HP yang sama).
+                  </p>
                   {isPreviewHost && (
                     <p className="mt-1 text-[11px] leading-snug text-amber-800">
                       Anda sedang di mode pratinjau. Tombol <strong>Salin Link</strong> otomatis diarahkan ke <strong>{TARGET_VERCEL_DOMAIN}</strong> agar tidak terkena error 403 saat dibuka Bendahara (pastikan sudah Push ke GitHub/Vercel). Untuk uji coba di pratinjau, salin <strong>Kode</strong> saja lalu masukkan di menu <strong>Login Bendahara → Aktivasi</strong>.

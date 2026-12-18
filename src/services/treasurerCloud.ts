@@ -1055,6 +1055,12 @@ export async function activateTreasurerAccount(params: {
     if (errCode === 'auth/email-already-in-use') {
       try {
         const signedIn = await firebaseSignInWithEmailAndPassword(auth, email, passcode);
+        const existingTenantCheck = await loadTenantAsTreasurer(check.tenantId);
+        if (existingTenantCheck && existingTenantCheck.ownerUid === signedIn.user.uid) {
+          throw new Error(
+            'Email ini sudah terdaftar sebagai Admin pemilik desa. Gunakan email khusus Bendahara yang berbeda.'
+          );
+        }
         const existingMem = await loadUserMembership(signedIn.user.uid);
         if (existingMem) {
           throw new Error(
@@ -1065,7 +1071,8 @@ export async function activateTreasurerAccount(params: {
       } catch (signInErr) {
         if (
           signInErr instanceof Error &&
-          signInErr.message.includes('sudah terdaftar sebagai Bendahara')
+          (signInErr.message.includes('sudah terdaftar sebagai Bendahara') ||
+            signInErr.message.includes('Admin pemilik desa'))
         ) {
           throw signInErr;
         }
