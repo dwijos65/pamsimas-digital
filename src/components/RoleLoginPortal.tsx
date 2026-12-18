@@ -280,86 +280,88 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
           </button>
         </header>
 
-        {/* 2 Simple Stacked Login Cards */}
+        {/* 2 Simple Stacked Login Cards (focus only Admin card during Activation or Reset) */}
         <main className="my-auto flex flex-col gap-3.5 overflow-y-auto py-3">
           {/* Card 1: Pelanggan */}
-          <section className="rounded-2xl border border-blue-200 bg-blue-50/40 p-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-700 text-white">
-                  <User className="h-4 w-4" />
+          {adminMode === 'login' && !showResetForm && (
+            <section className="rounded-2xl border border-blue-200 bg-blue-50/40 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-700 text-white">
+                    <User className="h-4 w-4" />
+                  </div>
+                  <h2 className="text-base font-bold text-slate-900">Pelanggan</h2>
                 </div>
-                <h2 className="text-base font-bold text-slate-900">Pelanggan</h2>
-              </div>
-              <span className="text-xs text-slate-500 whitespace-nowrap">
-                Tanpa kode
-              </span>
-            </div>
-
-            {lockedVillageSlug ? (
-              <div className="mt-2.5 flex items-center gap-1.5 text-xs font-semibold text-blue-900">
-                <MapPin className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-                <span className="truncate">
-                  {lockedVillageHeader?.status === 'disabled'
-                    ? `${lockedVillageHeader.villageName} (Layanan Nonaktif)`
-                    : lockedVillageHeader?.villageName || `Desa: ${lockedVillageSlug}`}
+                <span className="text-xs text-slate-500 whitespace-nowrap">
+                  Tanpa kode
                 </span>
               </div>
-            ) : activeVillages.length > 0 ? (
-              <div className="mt-2.5">
-                <select
-                  aria-label="Pilih Wilayah Desa"
-                  value={selectedVillageSlug}
-                  onChange={(e) => onSelectVillageSlug?.(e.target.value)}
-                  className="h-9 w-full rounded-lg border border-blue-200 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-blue-600 focus:outline-none"
-                >
-                  <option value="">Semua Wilayah / Default</option>
-                  {activeVillages.map((v) => (
-                    <option key={v.slug} value={v.slug}>
-                      {v.villageName} ({v.totalCustomers} pelanggan)
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ) : null}
 
-            <form onSubmit={handleCustomerSubmit} className="mt-2.5 space-y-2.5">
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  id="portal-customer-name"
-                  type="text"
-                  aria-label="Nama Pelanggan"
-                  value={customerNameInput}
-                  onChange={(e) => setCustomerNameInput(e.target.value)}
-                  placeholder="Ketik nama Anda..."
-                  autoComplete="name"
-                  className="h-11 w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
-                />
-              </div>
-
-              {customerError && (
-                <div
-                  role="alert"
-                  className="flex items-center gap-1.5 text-xs font-medium text-red-700"
-                >
-                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                  <span>{customerError}</span>
+              {lockedVillageSlug ? (
+                <div className="mt-2.5 flex items-center gap-1.5 text-xs font-semibold text-blue-900">
+                  <MapPin className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                  <span className="truncate">
+                    {lockedVillageHeader?.status === 'disabled'
+                      ? `${lockedVillageHeader.villageName} (Layanan Nonaktif)`
+                      : lockedVillageHeader?.villageName || `Desa: ${lockedVillageSlug}`}
+                  </span>
                 </div>
-              )}
+              ) : activeVillages.length > 0 ? (
+                <div className="mt-2.5">
+                  <select
+                    aria-label="Pilih Wilayah Desa"
+                    value={selectedVillageSlug}
+                    onChange={(e) => onSelectVillageSlug?.(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-blue-200 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-blue-600 focus:outline-none"
+                  >
+                    <option value="">Semua Wilayah / Default</option>
+                    {activeVillages.map((v) => (
+                      <option key={v.slug} value={v.slug}>
+                        {v.villageName} ({v.totalCustomers} pelanggan)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
 
-              <button
-                type="submit"
-                disabled={isCustomerLoading}
-                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-sm font-bold text-white transition-colors hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-60 whitespace-nowrap"
-              >
-                <Search className="h-4 w-4" />
-                <span>
-                  {isCustomerLoading ? 'Membuka...' : 'Cek Tagihan'}
-                </span>
-              </button>
-            </form>
-          </section>
+              <form onSubmit={handleCustomerSubmit} className="mt-2.5 space-y-2.5">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="portal-customer-name"
+                    type="text"
+                    aria-label="Nama Pelanggan"
+                    value={customerNameInput}
+                    onChange={(e) => setCustomerNameInput(e.target.value)}
+                    placeholder="Ketik nama Anda..."
+                    autoComplete="name"
+                    className="h-11 w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+
+                {customerError && (
+                  <div
+                    role="alert"
+                    className="flex items-center gap-1.5 text-xs font-medium text-red-700"
+                  >
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>{customerError}</span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={isCustomerLoading}
+                  className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-sm font-bold text-white transition-colors hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-60 whitespace-nowrap"
+                >
+                  <Search className="h-4 w-4" />
+                  <span>
+                    {isCustomerLoading ? 'Membuka...' : 'Cek Tagihan'}
+                  </span>
+                </button>
+              </form>
+            </section>
+          )}
 
           {/* Card 2: Admin (Masuk / Aktivasi Pembeli Baru) */}
           <section className="rounded-2xl border border-slate-200 bg-white p-4">
