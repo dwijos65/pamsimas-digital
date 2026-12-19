@@ -54,10 +54,11 @@ service cloud.firestore {
 
     function isValidOrganizationProfile(data) {
       return data is map &&
-        data.keys().hasOnly(['name', 'address', 'adminWa', 'treasurerName']) &&
+        data.keys().hasOnly(['name', 'address', 'adminWa', 'chairpersonName', 'treasurerName']) &&
         (!('name' in data) || (data.name is string && data.name.size() <= 120)) &&
         (!('address' in data) || (data.address is string && data.address.size() <= 200)) &&
         (!('adminWa' in data) || (data.adminWa is string && data.adminWa.size() <= 40)) &&
+        (!('chairpersonName' in data) || (data.chairpersonName is string && data.chairpersonName.size() <= 120)) &&
         (!('treasurerName' in data) || (data.treasurerName is string && data.treasurerName.size() <= 120));
     }
 

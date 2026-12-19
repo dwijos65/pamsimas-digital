@@ -284,11 +284,12 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   const [addCustomerError, setAddCustomerError] = useState<string | null>(null);
   const [addCustomerNotice, setAddCustomerNotice] = useState<string | null>(null);
 
-  // Organization Profile Modal (4 fields: Nama Paguyuban, Alamat, WA Pengurus, Nama Bendahara)
+  // Organization Profile Modal (5 fields: Nama Paguyuban, Alamat, WA Pengurus, Nama Ketua, Nama Bendahara)
   const [showOrgModal, setShowOrgModal] = useState(false);
   const [orgDraftName, setOrgDraftName] = useState('');
   const [orgDraftAddress, setOrgDraftAddress] = useState('');
   const [orgDraftAdminWa, setOrgDraftAdminWa] = useState('');
+  const [orgDraftChairpersonName, setOrgDraftChairpersonName] = useState('');
   const [orgDraftTreasurerName, setOrgDraftTreasurerName] = useState('');
   const [orgModalError, setOrgModalError] = useState<string | null>(null);
 
@@ -299,6 +300,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       name: wbOrg?.name || tenantOrg?.name || tenant?.name || '',
       address: wbOrg?.address || tenantOrg?.address || '',
       adminWa: wbOrg?.adminWa || tenantOrg?.adminWa || '',
+      chairpersonName: wbOrg?.chairpersonName || tenantOrg?.chairpersonName || '',
       treasurerName: wbOrg?.treasurerName || tenantOrg?.treasurerName || '',
     });
   }, [workbook?.organizationProfile, tenant?.organizationProfile, tenant?.name]);
@@ -307,6 +309,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     setOrgDraftName(activeOrgProfile.name);
     setOrgDraftAddress(activeOrgProfile.address);
     setOrgDraftAdminWa(activeOrgProfile.adminWa);
+    setOrgDraftChairpersonName(activeOrgProfile.chairpersonName || '');
     setOrgDraftTreasurerName(activeOrgProfile.treasurerName);
     setOrgModalError(null);
     setShowOrgModal(true);
@@ -318,6 +321,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       name: orgDraftName,
       address: orgDraftAddress,
       adminWa: orgDraftAdminWa,
+      chairpersonName: orgDraftChairpersonName,
       treasurerName: orgDraftTreasurerName,
     });
     if (!cleaned.name || cleaned.name.length < 2) {
@@ -1600,6 +1604,24 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                 placeholder="Contoh: 081234567890"
                 maxLength={40}
                 className="font-mono-num mt-1 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="org-profile-chairperson"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Nama Ketua
+              </label>
+              <input
+                id="org-profile-chairperson"
+                type="text"
+                value={orgDraftChairpersonName}
+                onChange={(e) => setOrgDraftChairpersonName(e.target.value)}
+                placeholder="Contoh: H. Budi Santoso"
+                maxLength={120}
+                className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
               />
             </div>
 

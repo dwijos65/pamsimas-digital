@@ -33,6 +33,7 @@ export const CashReceiptModal: React.FC<CashReceiptModalProps> = ({
     .toUpperCase();
   const orgAddress = (orgProfile?.address || '').trim();
   const orgWa = (orgProfile?.adminWa || '').trim();
+  const orgChairperson = (orgProfile?.chairpersonName || '').trim();
   const orgTreasurer = (orgProfile?.treasurerName || '').trim();
 
   const paperWidthClass =
@@ -213,7 +214,7 @@ export const CashReceiptModal: React.FC<CashReceiptModalProps> = ({
 
             {/* Footer / Signature */}
             {paperMode === 'a4' ? (
-              <div className="mt-5 grid grid-cols-2 gap-4 text-center text-xs text-slate-700">
+              <div className={`mt-5 grid gap-4 text-center text-xs text-slate-700 ${orgChairperson ? 'grid-cols-3' : 'grid-cols-2'}`}>
                 <div>
                   <p>{entry.type === 'income' ? 'Penyetor,' : 'Penerima,'}</p>
                   <div className="h-12" />
@@ -221,6 +222,13 @@ export const CashReceiptModal: React.FC<CashReceiptModalProps> = ({
                     ( {entry.counterparty || '........................'} )
                   </p>
                 </div>
+                {orgChairperson && (
+                  <div>
+                    <p>Mengetahui, Ketua</p>
+                    <div className="h-12" />
+                    <p className="font-semibold">( {orgChairperson} )</p>
+                  </div>
+                )}
                 <div>
                   <p>Bendahara,</p>
                   <div className="h-12" />
@@ -232,6 +240,11 @@ export const CashReceiptModal: React.FC<CashReceiptModalProps> = ({
             ) : (
               <div className="mt-3 space-y-1 text-center text-[11px] text-slate-600">
                 <p>Dicatat oleh: {entry.recordedBy || orgTreasurer || 'Pengurus'}</p>
+                {orgChairperson && (
+                  <p className="font-semibold text-slate-800">
+                    Ketua: {orgChairperson}
+                  </p>
+                )}
                 {orgTreasurer && (
                   <p className="font-semibold text-slate-800">
                     Bendahara: {orgTreasurer}

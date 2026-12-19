@@ -73,6 +73,7 @@ function drawReceiptContent(
     .toUpperCase();
   const orgAddress = (organizationProfile?.address || '').trim();
   const orgAdminWa = (organizationProfile?.adminWa || '').trim();
+  const orgChairperson = (organizationProfile?.chairpersonName || '').trim();
   const orgTreasurer = (organizationProfile?.treasurerName || '').trim();
 
   // Header
@@ -224,6 +225,13 @@ function drawReceiptContent(
   doc.setFontSize(7.5);
   doc.text(`Dicetak: ${printedDate}`, PAPER_WIDTH_MM / 2, y, { align: 'center' });
   y += 3.8;
+
+  if (orgChairperson) {
+    doc.setFont('courier', 'bold');
+    doc.setFontSize(7.8);
+    doc.text(`Ketua: ${orgChairperson}`, PAPER_WIDTH_MM / 2, y, { align: 'center' });
+    y += 3.6;
+  }
 
   if (orgTreasurer) {
     doc.setFont('courier', 'bold');

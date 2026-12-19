@@ -23,6 +23,7 @@ export interface OrganizationProfile {
   name: string;
   address: string;
   adminWa: string;
+  chairpersonName?: string;
   treasurerName: string;
 }
 

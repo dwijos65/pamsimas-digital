@@ -191,6 +191,7 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
         name: tenant?.name || workbook?.title || '',
         address: '',
         adminWa: '',
+        chairpersonName: '',
         treasurerName: '',
       },
     [workbook?.organizationProfile, tenant?.organizationProfile, tenant?.name, workbook?.title]

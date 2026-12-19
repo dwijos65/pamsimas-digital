@@ -187,10 +187,12 @@ export function buildCustomerWaMessage(
   const orgLabel = (organizationProfile?.name || organizationName || '').trim();
   const orgAddress = (organizationProfile?.address || '').trim();
   const orgAdminWa = (organizationProfile?.adminWa || '').trim();
+  const orgChairperson = (organizationProfile?.chairpersonName || '').trim();
   const orgTreasurer = (organizationProfile?.treasurerName || '').trim();
   const orgHeaderLines: string[] = [
     ...(orgAddress ? [`Alamat   : ${orgAddress}`] : []),
     ...(orgAdminWa ? [`WA Pengurus: ${orgAdminWa}`] : []),
+    ...(orgChairperson ? [`Ketua    : ${orgChairperson}`] : []),
     ...(orgTreasurer ? [`Bendahara: ${orgTreasurer}`] : []),
   ];
   const periodeText = row.periode || 'Bulan Berjalan';
@@ -316,9 +318,11 @@ export function buildReportWaMessage(
   const orgLabel = (organizationProfile?.name || organizationName || sheetTitle || '').trim();
   const orgAddress = (organizationProfile?.address || '').trim();
   const orgAdminWa = (organizationProfile?.adminWa || '').trim();
+  const orgChairperson = (organizationProfile?.chairpersonName || '').trim();
   const orgTreasurer = (organizationProfile?.treasurerName || '').trim();
   const orgFooterLines: string[] = [
-    ...(orgTreasurer || orgAdminWa ? [``] : []),
+    ...(orgChairperson || orgTreasurer || orgAdminWa ? [``] : []),
+    ...(orgChairperson ? [`Ketua    : ${orgChairperson}`] : []),
     ...(orgTreasurer ? [`Bendahara: ${orgTreasurer}`] : []),
     ...(orgAdminWa ? [`WA Pengurus: ${orgAdminWa}`] : []),
   ];
@@ -328,6 +332,7 @@ export function buildReportWaMessage(
       : `*LAPORAN TAGIHAN AIR*`,
     ...(orgAddress ? [`Alamat   : ${orgAddress}`] : []),
     ...(orgAdminWa ? [`WA Pengurus: ${orgAdminWa}`] : []),
+    ...(orgChairperson ? [`Ketua    : ${orgChairperson}`] : []),
     ...(orgTreasurer ? [`Bendahara: ${orgTreasurer}`] : []),
     `Sumber: ${sheetTitle}`,
     `Periode: ${periode}`,

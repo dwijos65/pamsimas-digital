@@ -75,6 +75,7 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
   ).trim();
   const orgAddress = (organizationProfile?.address || '').trim();
   const orgAdminWa = (organizationProfile?.adminWa || '').trim();
+  const orgChairperson = (organizationProfile?.chairpersonName || '').trim();
   const orgTreasurer = (organizationProfile?.treasurerName || '').trim();
   const trimmedSource = (sourceTitle || '').trim();
   const showSourceSubtitle =
@@ -308,6 +309,11 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
 
               <div className="text-center text-[10px] text-slate-600 space-y-0.5">
                 <p>Dicetak: {printedDate}</p>
+                {orgChairperson && (
+                  <p className="font-semibold text-slate-800">
+                    Ketua: {orgChairperson}
+                  </p>
+                )}
                 {orgTreasurer && (
                   <p className="font-semibold text-slate-800">
                     Bendahara: {orgTreasurer}
@@ -452,7 +458,7 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
                 </div>
               </div>
 
-              <div className="mt-5 flex items-end justify-between text-xs text-slate-600">
+              <div className="mt-5 flex flex-wrap items-end justify-between gap-4 text-xs text-slate-600">
                 <div>
                   <p>Dicetak pada: {printedDate}</p>
                   <p className="mt-0.5">
@@ -461,10 +467,20 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
                       : 'Harap melakukan pembayaran sebelum jatuh tempo.'}
                   </p>
                 </div>
-                <div className="text-center">
-                  <p>Bendahara {displayOrgName}</p>
-                  <div className="mt-10 w-40 border-t border-slate-400 pt-1 text-[11px] font-semibold text-slate-800">
-                    {orgTreasurer || 'Tanda Tangan / Cap'}
+                <div className="flex items-end gap-6">
+                  {orgChairperson && (
+                    <div className="text-center">
+                      <p>Ketua {displayOrgName}</p>
+                      <div className="mt-10 w-36 border-t border-slate-400 pt-1 text-[11px] font-semibold text-slate-800">
+                        {orgChairperson}
+                      </div>
+                    </div>
+                  )}
+                  <div className="text-center">
+                    <p>Bendahara {displayOrgName}</p>
+                    <div className="mt-10 w-40 border-t border-slate-400 pt-1 text-[11px] font-semibold text-slate-800">
+                      {orgTreasurer || 'Tanda Tangan / Cap'}
+                    </div>
                   </div>
                 </div>
               </div>

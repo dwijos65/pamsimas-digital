@@ -206,11 +206,12 @@
         },
         "organizationProfile": {
           "type": "object",
-          "description": "Paguyuban profile displayed on receipts and WhatsApp messages (name, address, adminWa, treasurerName).",
+          "description": "Paguyuban profile displayed on receipts and WhatsApp messages (name, address, adminWa, chairpersonName, treasurerName).",
           "properties": {
             "name": { "type": "string", "maxLength": 120 },
             "address": { "type": "string", "maxLength": 200 },
             "adminWa": { "type": "string", "maxLength": 40 },
+            "chairpersonName": { "type": "string", "maxLength": 120 },
             "treasurerName": { "type": "string", "maxLength": 120 }
           }
         },
@@ -345,6 +346,7 @@
             "name": { "type": "string", "maxLength": 120 },
             "address": { "type": "string", "maxLength": 200 },
             "adminWa": { "type": "string", "maxLength": 40 },
+            "chairpersonName": { "type": "string", "maxLength": 120 },
             "treasurerName": { "type": "string", "maxLength": 120 }
           }
         },

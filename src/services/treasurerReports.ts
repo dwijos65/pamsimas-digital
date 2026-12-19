@@ -165,6 +165,7 @@ export function buildMonthlyCashReportWaMessage(params: {
   const orgName = (orgProfile?.name || sourceTitle || 'PAMSIMAS Digital').trim();
   const orgAddr = (orgProfile?.address || '').trim();
   const orgWa = (orgProfile?.adminWa || '').trim();
+  const orgChairperson = (orgProfile?.chairpersonName || '').trim();
   const orgTreasurer = (orgProfile?.treasurerName || '').trim();
 
   const lines: string[] = [
@@ -200,6 +201,7 @@ export function buildMonthlyCashReportWaMessage(params: {
     `Piutang Belum Lunas: *${unpaidCount} pelanggan* (${formatRupiah(unpaidTotal)})`
   );
   lines.push('');
+  if (orgChairperson) lines.push(`Mengetahui (Ketua): ${orgChairperson}`);
   lines.push(
     `Dicatat oleh: ${orgTreasurer ? `Bendahara ${orgTreasurer}` : 'Bendahara Paguyuban'}`
   );
@@ -217,6 +219,7 @@ export function buildOverdueReminderWaMessage(params: {
   const orgName = (orgProfile?.name || sourceTitle || 'PAMSIMAS Digital').trim();
   const orgAddr = (orgProfile?.address || '').trim();
   const orgWa = (orgProfile?.adminWa || '').trim();
+  const orgChairperson = (orgProfile?.chairpersonName || '').trim();
   const orgTreasurer = (orgProfile?.treasurerName || '').trim();
 
   const lines: string[] = [
@@ -238,6 +241,7 @@ export function buildOverdueReminderWaMessage(params: {
   lines.push(
     'Mohon berkenan menyelesaikan pembayaran melalui Bendahara paguyuban. Abaikan pesan ini jika sudah membayar.'
   );
+  if (orgChairperson) lines.push(`Ketua: ${orgChairperson}`);
   if (orgTreasurer) lines.push(`Bendahara: ${orgTreasurer}`);
   if (orgWa) lines.push(`Konfirmasi WA: ${orgWa}`);
   if (orgAddr) lines.push(`Alamat: ${orgAddr}`);
@@ -289,6 +293,7 @@ function drawCashReceiptThermal(
     .toUpperCase();
   const orgAddr = (orgProfile?.address || '').trim();
   const orgWa = (orgProfile?.adminWa || '').trim();
+  const orgChairperson = (orgProfile?.chairpersonName || '').trim();
   const orgTreasurer = (orgProfile?.treasurerName || '').trim();
 
   doc.setTextColor(15, 23, 42);
@@ -388,6 +393,13 @@ function drawCashReceiptThermal(
   );
   y += 3.6;
 
+  if (orgChairperson) {
+    doc.setFont('courier', 'bold');
+    doc.setFontSize(7.6);
+    doc.text(`Ketua: ${orgChairperson}`, w / 2, y, { align: 'center' });
+    y += 3.6;
+  }
+
   if (orgTreasurer) {
     doc.setFont('courier', 'bold');
     doc.setFontSize(7.6);
@@ -430,6 +442,7 @@ export function downloadMonthlyCashReportPdf(params: {
   const orgName = (orgProfile?.name || sourceTitle || 'PAMSIMAS Digital').trim();
   const orgAddr = (orgProfile?.address || '').trim();
   const orgWa = (orgProfile?.adminWa || '').trim();
+  const orgChairperson = (orgProfile?.chairpersonName || '').trim();
   const orgTreasurer = (orgProfile?.treasurerName || 'Bendahara Paguyuban').trim();
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
@@ -665,7 +678,12 @@ export function downloadMonthlyCashReportPdf(params: {
   doc.text('Ketua Paguyuban', ml + 22, y, { align: 'center' });
   doc.text('Bendahara', pageW - mr - 28, y, { align: 'center' });
   y += 16;
-  doc.text('( ................................ )', ml + 22, y, { align: 'center' });
+  doc.text(
+    orgChairperson ? `( ${orgChairperson} )` : '( ................................ )',
+    ml + 22,
+    y,
+    { align: 'center' }
+  );
   doc.text(`( ${orgTreasurer} )`, pageW - mr - 28, y, { align: 'center' });
 
   const safePeriod = summary.periode.replace(/[^a-zA-Z0-9_-]+/g, '-');
@@ -688,7 +706,8 @@ export function exportCashReportExcel(params: {
   const ledgerData: (string | number)[][] = [
     [`LAPORAN KAS HARIAN - ${orgName}`],
     [`Periode: ${summary.periode}`, '', '', '', `Alamat: ${orgProfile?.address || '-'}`],
-    [`Bendahara: ${orgProfile?.treasurerName || '-'}`, '', '', '', `WA Pengurus: ${orgProfile?.adminWa || '-'}`],
+    [`Ketua: ${orgProfile?.chairpersonName || '-'}`, '', '', '', `WA Pengurus: ${orgProfile?.adminWa || '-'}`],
+    [`Bendahara: ${orgProfile?.treasurerName || '-'}`, '', '', '', ''],
     [],
     ['Saldo Awal', summary.openingBalance, 'Total Pemasukan', summary.totalIncome, 'Total Pengeluaran', summary.totalExpense, 'Saldo Akhir', summary.closingBalance],
     [],

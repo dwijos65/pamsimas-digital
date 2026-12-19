@@ -53,6 +53,7 @@ export const VILLAGE_NAME_MIN = 2;
 export const VILLAGE_NAME_MAX = 120;
 export const ORG_ADDRESS_MAX = 200;
 export const ORG_WA_MAX = 40;
+export const ORG_CHAIRPERSON_MAX = 120;
 export const ORG_TREASURER_MAX = 120;
 export const SELLER_NOTE_MAX = 300;
 export const PERIODE_MAX = 60;
@@ -67,6 +68,7 @@ export function sanitizeOrganizationProfile(
     name: String(input?.name || '').trim().slice(0, VILLAGE_NAME_MAX),
     address: String(input?.address || '').trim().slice(0, ORG_ADDRESS_MAX),
     adminWa: String(input?.adminWa || '').trim().slice(0, ORG_WA_MAX),
+    chairpersonName: String(input?.chairpersonName || '').trim().slice(0, ORG_CHAIRPERSON_MAX),
     treasurerName: String(input?.treasurerName || '').trim().slice(0, ORG_TREASURER_MAX),
   };
 }
