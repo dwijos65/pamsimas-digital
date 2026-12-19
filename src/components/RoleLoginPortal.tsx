@@ -50,14 +50,17 @@ interface RoleLoginPortalProps {
     displayName?: string;
   }) => Promise<void>;
   initialTreasurerCode?: string;
+  initialShowTreasurerLogin?: boolean;
   isCurrentlySignedInAsAdmin?: boolean;
   onCancelTreasurerInvite?: () => void;
+  onDismissTreasurerLogin?: () => void;
   onOpenSellerPanel: () => void;
   onOpenGuide: () => void;
   onClearErrors?: () => void;
 }
 
 const DEVICE_ADMIN_REGISTERED_KEY = 'pamsimas_device_admin_registered_v1';
+const DEVICE_TREASURER_REGISTERED_KEY = 'pamsimas_device_treasurer_registered_v1';
 
 function detectDeviceAdminRegistered(): boolean {
   try {
@@ -82,6 +85,22 @@ function markDeviceAdminRegistered(): void {
   }
 }
 
+function detectDeviceTreasurerRegistered(): boolean {
+  try {
+    return localStorage.getItem(DEVICE_TREASURER_REGISTERED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markDeviceTreasurerRegistered(): void {
+  try {
+    localStorage.setItem(DEVICE_TREASURER_REGISTERED_KEY, '1');
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
   authConfig,
   roleError,
@@ -97,8 +116,10 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
   onTreasurerLogin,
   onActivateTreasurer,
   initialTreasurerCode = '',
+  initialShowTreasurerLogin = false,
   isCurrentlySignedInAsAdmin = false,
   onCancelTreasurerInvite,
+  onDismissTreasurerLogin,
   onOpenSellerPanel,
   onOpenGuide,
   onClearErrors,
@@ -115,6 +136,8 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
   // Treasurer Mode state
   const [showTreasurerMode, setShowTreasurerMode] = useState(false);
   const [treasurerSubMode, setTreasurerSubMode] = useState<'login' | 'activate'>('login');
+  const [hasTreasurerRegisteredOnDevice, setHasTreasurerRegisteredOnDevice] =
+    useState<boolean>(detectDeviceTreasurerRegistered);
   const [treasurerEmail, setTreasurerEmail] = useState('');
   const [treasurerPasscode, setTreasurerPasscode] = useState('');
   const [treasurerName, setTreasurerName] = useState('');
@@ -145,12 +168,16 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
 
   // Forgot Passcode state
   const [showResetForm, setShowResetForm] = useState(false);
+  const [resetOrigin, setResetOrigin] = useState<'admin' | 'treasurer'>('admin');
   const [resetEmail, setResetEmail] = useState('');
   const [isSendingReset, setIsSendingReset] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
   const [resetSuccess, setResetSuccess] = useState<string | null>(null);
 
-  // Support deep links ?aktivasi=CODE and ?bendahara=CODE
+  // Track which card triggered submit so global roleError shows only on that card
+  const [lastSubmitRole, setLastSubmitRole] = useState<'admin' | 'treasurer' | null>(null);
+
+  // Support deep links ?aktivasi=CODE, ?bendahara=CODE, and ?login=bendahara
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const treasurerParam = initialTreasurerCode || params.get('bendahara') || '';
@@ -159,6 +186,7 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
       if (normalized) {
         setShowTreasurerMode(true);
         setTreasurerSubMode('activate');
+        setShowResetForm(false);
         setTreasurerInviteCode(normalized);
         void handleVerifyTreasurerCode(normalized);
         return;
@@ -171,9 +199,18 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
         setAdminMode('activate');
         setActivationCode(normalized);
         void handleVerifyCode(normalized);
+        return;
       }
     }
-  }, [initialTreasurerCode]);
+    if (initialShowTreasurerLogin || params.get('login')?.toLowerCase() === 'bendahara') {
+      setShowTreasurerMode(true);
+      setTreasurerSubMode('login');
+      setShowResetForm(false);
+      setResetError(null);
+      setResetSuccess(null);
+      setTreasurerError(null);
+    }
+  }, [initialTreasurerCode, initialShowTreasurerLogin]);
 
   const handleCustomerSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -193,6 +230,7 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
 
   const handlePasscodeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setLastSubmitRole('admin');
     setAdminPasscodeError(null);
     onClearErrors?.();
 
@@ -237,7 +275,11 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
     setResetSuccess(null);
     const trimmed = resetEmail.trim();
     if (!trimmed || !trimmed.includes('@')) {
-      setResetError('Masukkan alamat Email Admin yang valid.');
+      setResetError(
+        resetOrigin === 'treasurer'
+          ? 'Masukkan alamat Email Bendahara yang valid.'
+          : 'Masukkan alamat Email Admin yang valid.'
+      );
       return;
     }
     setIsSendingReset(true);
@@ -284,6 +326,7 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
 
   const handleActivateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setLastSubmitRole('admin');
     setActivationError(null);
     onClearErrors?.();
 
@@ -353,6 +396,7 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
 
   const handleTreasurerSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setLastSubmitRole('treasurer');
     setTreasurerError(null);
     onClearErrors?.();
     const email = treasurerEmail.trim();
@@ -384,6 +428,8 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
         }
         await onTreasurerLogin(email, pass);
       }
+      markDeviceTreasurerRegistered();
+      setHasTreasurerRegisteredOnDevice(true);
       setTreasurerPasscode('');
     } catch (err) {
       setTreasurerError(
@@ -395,18 +441,50 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
   };
 
   const villageDisplayName = lockedVillageHeader?.villageName || lockedVillageSlug;
+  const hasPendingTreasurerInvite = Boolean(initialTreasurerCode);
+  const isVillageCustomerOnly = Boolean(lockedVillageSlug) && !hasPendingTreasurerInvite;
+  const isFocusedTreasurerCard = showTreasurerMode;
+  const isFocusedAdminCard =
+    !showTreasurerMode && (adminMode === 'activate' || (showResetForm && resetOrigin === 'admin'));
+
+  const showCustomerCard = isVillageCustomerOnly;
+  const showAdminCard = !isVillageCustomerOnly && !isFocusedTreasurerCard;
+  const showTreasurerCard = !isVillageCustomerOnly && !isFocusedAdminCard;
+  const showDualStaffCards = showAdminCard && showTreasurerCard;
+
   const shouldHideTopModeSwitcher =
     (hasRegisteredOnDevice || Boolean(lockedVillageSlug)) &&
     adminMode === 'login' &&
     !showResetForm &&
     !showTreasurerMode;
+  const shouldHideTreasurerModeSwitcher =
+    hasTreasurerRegisteredOnDevice &&
+    treasurerSubMode === 'login' &&
+    !(showResetForm && resetOrigin === 'treasurer') &&
+    !initialTreasurerCode;
+
+  const adminVisibleError =
+    adminPasscodeError ||
+    (lastSubmitRole === 'admin' || (!showDualStaffCards && lastSubmitRole === null)
+      ? roleError
+      : null);
+  const adminActivationVisibleError =
+    activationError ||
+    (lastSubmitRole === 'admin' || (!showDualStaffCards && lastSubmitRole === null)
+      ? roleError
+      : null);
+  const treasurerVisibleError =
+    treasurerError ||
+    (lastSubmitRole === 'treasurer' || (!showDualStaffCards && lastSubmitRole === null)
+      ? roleError
+      : null);
 
   return (
     <div className="min-h-[100dvh] w-full bg-slate-100 sm:flex sm:items-center sm:justify-center sm:p-4">
       {/* 9:16 Mobile Screen Container */}
-      <div className="mx-auto flex min-h-[100dvh] w-full max-w-[430px] flex-col justify-between bg-white px-5 py-5 sm:min-h-0 sm:h-[min(740px,calc(100dvh-2rem))] sm:w-auto sm:max-w-none sm:aspect-[9/16] sm:rounded-3xl sm:border sm:border-slate-200 sm:shadow-sm">
+      <div className="mx-auto flex min-h-[100dvh] w-full max-w-[430px] flex-col justify-between bg-white px-5 py-4 sm:min-h-0 sm:h-[min(780px,calc(100dvh-2rem))] sm:w-auto sm:max-w-none sm:aspect-[9/16] sm:rounded-3xl sm:border sm:border-slate-200 sm:shadow-sm">
         {/* Compact Brand Header */}
-        <header className="flex items-center justify-between gap-3">
+        <header className="flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <img
               src="/assets/aistudio/IMG-20261217-WA6330_687e64de.jpg"
@@ -418,7 +496,9 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                 PAMSIMAS DIGITAL
               </h1>
               <p className="text-xs text-slate-500 truncate">
-                {villageDisplayName || 'Cek tagihan & meteran air'}
+                {isVillageCustomerOnly
+                  ? villageDisplayName || 'Cek tagihan air'
+                  : 'Panel Admin & Bendahara'}
               </p>
             </div>
           </div>
@@ -432,21 +512,18 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
           </button>
         </header>
 
-        {/* 2 Simple Stacked Login Cards (focus only Admin card during Activation or Reset) */}
-        <main className="my-auto flex flex-col gap-3.5 overflow-y-auto py-3">
-          {/* Card 1: Pelanggan */}
-          {adminMode === 'login' && !showResetForm && !showTreasurerMode && (
+        {/* Main Portal Area */}
+        <main className="my-auto flex flex-col gap-3 overflow-y-auto py-3">
+          {/* Customer-only view (?desa=nama-desa) */}
+          {showCustomerCard && (
             <section className="rounded-2xl border border-blue-200 bg-blue-50/40 p-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
                   <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-700 text-white">
                     <User className="h-4 w-4" />
                   </div>
-                  <h2 className="text-base font-bold text-slate-900">Pelanggan</h2>
+                  <h2 className="text-base font-bold text-slate-900">Cek Tagihan Pelanggan</h2>
                 </div>
-                <span className="text-xs text-slate-500 whitespace-nowrap">
-                  Tanpa kode
-                </span>
               </div>
 
               {lockedVillageSlug ? (
@@ -476,7 +553,7 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                 </div>
               ) : null}
 
-              <form onSubmit={handleCustomerSubmit} className="mt-2.5 space-y-2.5">
+              <form onSubmit={handleCustomerSubmit} className="mt-3 space-y-2.5">
                 <div className="relative">
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <input
@@ -507,17 +584,387 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                   className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-sm font-bold text-white transition-colors hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-60 whitespace-nowrap"
                 >
                   <Search className="h-4 w-4" />
-                  <span>
-                    {isCustomerLoading ? 'Membuka...' : 'Cek Tagihan'}
-                  </span>
+                  <span>{isCustomerLoading ? 'Membuka...' : 'Cek Tagihan'}</span>
                 </button>
               </form>
             </section>
           )}
 
-          {/* Card 2: Admin or Bendahara */}
-          {showTreasurerMode ? (
-            <section className="rounded-2xl border border-emerald-200 bg-white p-4">
+          {/* Card 1 (Main URL): Admin */}
+          {showAdminCard && (
+            <section className="rounded-2xl border border-slate-200 bg-white p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white">
+                    {adminMode === 'activate' ? (
+                      <TicketCheck className="h-4 w-4" />
+                    ) : (
+                      <ShieldCheck className="h-4 w-4" />
+                    )}
+                  </div>
+                  <h2 className="text-base font-bold text-slate-900">Admin</h2>
+                </div>
+
+                {!shouldHideTopModeSwitcher && (
+                  <div className="grid grid-cols-2 rounded-lg bg-slate-100 p-0.5 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAdminMode('login');
+                        setActivationError(null);
+                        setShowResetForm(false);
+                        setResetError(null);
+                        setResetSuccess(null);
+                        onClearErrors?.();
+                      }}
+                      className={`rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
+                        adminMode === 'login'
+                          ? 'bg-white text-slate-900 shadow-2xs'
+                          : 'text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      Masuk
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAdminMode('activate');
+                        setAdminPasscodeError(null);
+                        setShowResetForm(false);
+                        setResetError(null);
+                        setResetSuccess(null);
+                        onClearErrors?.();
+                      }}
+                      className={`rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
+                        adminMode === 'activate'
+                          ? 'bg-white text-blue-700 shadow-2xs'
+                          : 'text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      Aktivasi Pembeli
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {adminMode === 'login' ? (
+                showResetForm && resetOrigin === 'admin' ? (
+                  <form onSubmit={handleResetPasscodeSubmit} className="mt-3 space-y-2.5">
+                    <p className="text-xs leading-relaxed text-slate-600">
+                      Masukkan Email Admin aktif yang dipakai saat aktivasi. Kami akan mengirim tautan atur ulang passcode ke email tersebut.
+                    </p>
+
+                    <div className="relative">
+                      <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        id="portal-reset-email"
+                        type="email"
+                        aria-label="Email Admin untuk reset passcode"
+                        value={resetEmail}
+                        onChange={(e) => setResetEmail(e.target.value)}
+                        placeholder="Email Admin aktif Anda"
+                        autoComplete="email"
+                        required
+                        className="h-10 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
+                      />
+                    </div>
+
+                    {resetError && (
+                      <p role="alert" className="text-xs font-medium text-red-700">
+                        {resetError}
+                      </p>
+                    )}
+
+                    {resetSuccess && (
+                      <p
+                        role="status"
+                        className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs leading-relaxed text-emerald-900"
+                      >
+                        {resetSuccess}
+                      </p>
+                    )}
+
+                    <div className="flex flex-col gap-2 pt-0.5">
+                      <button
+                        type="submit"
+                        disabled={isSendingReset}
+                        className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-sm font-bold text-white transition-colors hover:bg-blue-800 disabled:opacity-60"
+                      >
+                        <Mail className="h-4 w-4" />
+                        <span>
+                          {isSendingReset ? 'Mengirim Link...' : 'Kirim Link Reset Passcode'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowResetForm(false);
+                          setResetError(null);
+                          setResetSuccess(null);
+                        }}
+                        className="inline-flex min-h-[40px] w-full items-center justify-center text-xs font-semibold text-slate-600 hover:text-slate-900"
+                      >
+                        Kembali ke Masuk Admin
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <form onSubmit={handlePasscodeSubmit} className="mt-2.5 space-y-2">
+                    {authConfig?.canClaimAdminPasscode && (
+                      <p className="text-xs text-blue-800">
+                        Buat Email &amp; Passcode baru (min. 6 karakter).
+                      </p>
+                    )}
+
+                    <div className="relative">
+                      <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        id="portal-admin-email"
+                        type="email"
+                        aria-label="Email Admin"
+                        value={adminEmail}
+                        onChange={(e) => setAdminEmail(e.target.value)}
+                        placeholder="Email Admin"
+                        autoComplete="email"
+                        required
+                        className="h-10 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="relative">
+                      <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        id="portal-admin-passcode"
+                        type={showPasscode ? 'text' : 'password'}
+                        aria-label="Passcode Admin"
+                        value={adminPasscode}
+                        onChange={(e) => setAdminPasscode(e.target.value)}
+                        placeholder={
+                          authConfig?.canClaimAdminPasscode
+                            ? 'Buat Passcode (min. 6)'
+                            : 'Passcode Admin'
+                        }
+                        autoComplete={
+                          authConfig?.canClaimAdminPasscode
+                            ? 'new-password'
+                            : 'current-password'
+                        }
+                        required
+                        className="h-10 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPasscode((v) => !v)}
+                        aria-label={showPasscode ? 'Sembunyikan passcode' : 'Lihat passcode'}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 hover:text-slate-700"
+                      >
+                        {showPasscode ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
+
+                    {!authConfig?.canClaimAdminPasscode && (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResetOrigin('admin');
+                            setResetEmail(adminEmail.trim());
+                            setResetError(null);
+                            setResetSuccess(null);
+                            setAdminPasscodeError(null);
+                            onClearErrors?.();
+                            setShowResetForm(true);
+                          }}
+                          className="text-xs font-semibold text-blue-700 hover:text-blue-800 hover:underline"
+                        >
+                          Lupa passcode?
+                        </button>
+                      </div>
+                    )}
+
+                    {adminVisibleError && (
+                      <p role="alert" className="text-xs font-medium text-red-700">
+                        {adminVisibleError}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={isPasscodeLoading}
+                      className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 text-sm font-bold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:opacity-60 whitespace-nowrap"
+                    >
+                      <ShieldCheck className="h-4 w-4" />
+                      <span>
+                        {isPasscodeLoading
+                          ? 'Memproses...'
+                          : authConfig?.canClaimAdminPasscode
+                          ? 'Buat & Masuk Admin'
+                          : 'Masuk Admin'}
+                      </span>
+                    </button>
+
+                    {shouldHideTopModeSwitcher && (
+                      <div className="pt-0.5 text-center">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAdminMode('activate');
+                            setAdminPasscodeError(null);
+                            onClearErrors?.();
+                          }}
+                          className="text-[11px] font-medium text-slate-400 hover:text-blue-700 transition-colors"
+                        >
+                          Punya kode aktivasi desa baru?
+                        </button>
+                      </div>
+                    )}
+                  </form>
+                )
+              ) : (
+                <form onSubmit={handleActivateSubmit} className="mt-3 space-y-2">
+                  <p className="text-[11px] leading-snug text-slate-500">
+                    Masukkan kode sekali pakai dari penjual untuk membuat ruang kerja desa Anda tanpa wajib login Google.
+                  </p>
+
+                  <div className="flex gap-1.5">
+                    <div className="relative flex-1">
+                      <TicketCheck className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        id="portal-activation-code"
+                        type="text"
+                        aria-label="Kode Aktivasi"
+                        value={activationCode}
+                        maxLength={CODE_KEY_MAX}
+                        onChange={(e) => {
+                          setActivationCode(normalizeActivationCode(e.target.value));
+                          setCodeCheck(null);
+                        }}
+                        placeholder="Kode Aktivasi (mis. PAM-...)"
+                        autoComplete="off"
+                        required
+                        className="font-mono-num h-10 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-2.5 text-xs font-bold uppercase text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleVerifyCode()}
+                      disabled={isCheckingCode}
+                      className="h-10 shrink-0 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-bold text-blue-800 hover:bg-blue-100 disabled:opacity-60 whitespace-nowrap"
+                    >
+                      {isCheckingCode ? 'Cek...' : 'Cek Kode'}
+                    </button>
+                  </div>
+
+                  {codeCheck && (
+                    <div
+                      className={`flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] ${
+                        codeCheck.valid
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                          : 'border-red-200 bg-red-50 text-red-800'
+                      }`}
+                    >
+                      {codeCheck.valid ? (
+                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                      ) : (
+                        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-700" />
+                      )}
+                      <span>
+                        {codeCheck.valid
+                          ? `Wilayah terikat: ${codeCheck.boundVillageName}`
+                          : codeCheck.message}
+                      </span>
+                    </div>
+                  )}
+
+                  <div>
+                    <div className="relative">
+                      <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        id="portal-buyer-email"
+                        type="email"
+                        aria-label="Buat Email Admin"
+                        value={buyerEmail}
+                        onChange={(e) => setBuyerEmail(e.target.value)}
+                        placeholder="Email Admin aktif (mis. desa@gmail.com)"
+                        autoComplete="email"
+                        required
+                        className="h-10 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Disarankan memakai email aktif agar bisa atur ulang passcode lewat fitur Lupa passcode.
+                    </p>
+                  </div>
+
+                  <div className="relative">
+                    <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      id="portal-buyer-passcode"
+                      type={showBuyerPasscode ? 'text' : 'password'}
+                      aria-label="Buat Passcode Admin"
+                      value={buyerPasscode}
+                      onChange={(e) => setBuyerPasscode(e.target.value)}
+                      placeholder="Buat Passcode (min. 6 karakter)"
+                      autoComplete="new-password"
+                      required
+                      className="h-10 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowBuyerPasscode((v) => !v)}
+                      aria-label={
+                        showBuyerPasscode ? 'Sembunyikan passcode' : 'Lihat passcode'
+                      }
+                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 hover:text-slate-700"
+                    >
+                      {showBuyerPasscode ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+
+                  {adminActivationVisibleError && (
+                    <p role="alert" className="text-xs font-medium text-red-700">
+                      {adminActivationVisibleError}
+                    </p>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={isActivating}
+                    className="mt-1 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-sm font-bold text-white transition-colors hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <TicketCheck className="h-4 w-4" />
+                    <span>
+                      {isActivating ? 'Mengaktifkan...' : 'Aktifkan Ruang Kerja'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdminMode('login');
+                      setActivationError(null);
+                      onClearErrors?.();
+                    }}
+                    className="inline-flex min-h-[40px] w-full items-center justify-center text-xs font-semibold text-slate-500 hover:text-slate-900"
+                  >
+                    Kembali ke halaman awal
+                  </button>
+                </form>
+              )}
+            </section>
+          )}
+
+          {/* Card 2 (Main URL & focused Bendahara mode): Bendahara */}
+          {showTreasurerCard && (
+            <section className="rounded-2xl border border-emerald-200 bg-emerald-50/30 p-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
                   <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-700 text-white">
@@ -525,244 +972,70 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                   </div>
                   <h2 className="text-base font-bold text-slate-900">Bendahara</h2>
                 </div>
-                <div className="grid grid-cols-2 rounded-lg bg-slate-100 p-0.5 text-[11px] font-semibold">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTreasurerSubMode('login');
-                      setTreasurerError(null);
-                    }}
-                    className={`rounded-md px-2.5 py-1 whitespace-nowrap ${
-                      treasurerSubMode === 'login'
-                        ? 'bg-white text-slate-900 shadow-2xs'
-                        : 'text-slate-500'
-                    }`}
-                  >
-                    Masuk
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTreasurerSubMode('activate');
-                      setTreasurerError(null);
-                    }}
-                    className={`rounded-md px-2.5 py-1 whitespace-nowrap ${
-                      treasurerSubMode === 'activate'
-                        ? 'bg-white text-emerald-700 shadow-2xs'
-                        : 'text-slate-500'
-                    }`}
-                  >
-                    Aktivasi
-                  </button>
-                </div>
+                {!shouldHideTreasurerModeSwitcher && (
+                  <div className="grid grid-cols-2 rounded-lg bg-slate-100 p-0.5 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTreasurerSubMode('login');
+                        setTreasurerError(null);
+                        setShowResetForm(false);
+                        setResetError(null);
+                        setResetSuccess(null);
+                        if (!isFocusedTreasurerCard) {
+                          setShowTreasurerMode(false);
+                        }
+                        onClearErrors?.();
+                      }}
+                      className={`rounded-md px-2.5 py-1 whitespace-nowrap ${
+                        treasurerSubMode === 'login'
+                          ? 'bg-white text-slate-900 shadow-2xs'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      Masuk
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowTreasurerMode(true);
+                        setTreasurerSubMode('activate');
+                        setTreasurerError(null);
+                        setShowResetForm(false);
+                        setResetError(null);
+                        setResetSuccess(null);
+                        onClearErrors?.();
+                      }}
+                      className={`rounded-md px-2.5 py-1 whitespace-nowrap ${
+                        treasurerSubMode === 'activate'
+                          ? 'bg-white text-emerald-700 shadow-2xs'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      Aktivasi
+                    </button>
+                  </div>
+                )}
               </div>
 
-              <form onSubmit={handleTreasurerSubmit} className="mt-3 space-y-2">
-                {treasurerSubMode === 'activate' && isCurrentlySignedInAsAdmin && (
-                  <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-snug text-amber-900">
-                    Perangkat ini sedang masuk sebagai Admin. Gunakan <strong>email &amp; passcode khusus Bendahara</strong> (berbeda dari email Admin) untuk mengaktifkan akun ini.
-                  </p>
-                )}
-                {treasurerSubMode === 'activate' && (
-                  <>
-                    <div className="flex gap-1.5">
-                      <input
-                        type="text"
-                        aria-label="Kode Undangan Bendahara"
-                        value={treasurerInviteCode}
-                        maxLength={CODE_KEY_MAX}
-                        onChange={(e) => {
-                          setTreasurerInviteCode(normalizeActivationCode(e.target.value));
-                          setTreasurerCodeCheck(null);
-                        }}
-                        placeholder="Kode (mis. BND-...)"
-                        required
-                        className="font-mono-num h-10 flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-bold uppercase focus:border-emerald-600 focus:bg-white focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void handleVerifyTreasurerCode()}
-                        disabled={isCheckingTreasurerCode}
-                        className="h-10 shrink-0 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
-                      >
-                        {isCheckingTreasurerCode ? 'Cek...' : 'Cek'}
-                      </button>
-                    </div>
-                    {treasurerCodeCheck && (
-                      <div
-                        className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${
-                          treasurerCodeCheck.valid
-                            ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                            : 'border-red-200 bg-red-50 text-red-800'
-                        }`}
-                      >
-                        {treasurerCodeCheck.message}
-                      </div>
-                    )}
-                    <input
-                      type="text"
-                      aria-label="Nama Bendahara"
-                      value={treasurerName}
-                      onChange={(e) => setTreasurerName(e.target.value)}
-                      placeholder="Nama Bendahara"
-                      maxLength={120}
-                      className="h-10 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm focus:border-emerald-600 focus:bg-white focus:outline-none"
-                    />
-                  </>
-                )}
-
-                <div className="relative">
-                  <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="email"
-                    aria-label="Email Bendahara"
-                    value={treasurerEmail}
-                    onChange={(e) => setTreasurerEmail(e.target.value)}
-                    placeholder="Email Bendahara"
-                    autoComplete="email"
-                    required
-                    className="h-10 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-sm focus:border-emerald-600 focus:bg-white focus:outline-none"
-                  />
-                </div>
-
-                <div className="relative">
-                  <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type={showTreasurerPass ? 'text' : 'password'}
-                    aria-label="Passcode Bendahara"
-                    value={treasurerPasscode}
-                    onChange={(e) => setTreasurerPasscode(e.target.value)}
-                    placeholder={
-                      treasurerSubMode === 'activate'
-                        ? 'Buat Passcode (min. 6)'
-                        : 'Passcode Bendahara'
-                    }
-                    autoComplete={
-                      treasurerSubMode === 'activate' ? 'new-password' : 'current-password'
-                    }
-                    required
-                    className="h-10 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-10 text-sm focus:border-emerald-600 focus:bg-white focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowTreasurerPass((v) => !v)}
-                    aria-label={showTreasurerPass ? 'Sembunyikan passcode' : 'Lihat passcode'}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 hover:text-slate-700"
-                  >
-                    {showTreasurerPass ? (
-                      <EyeOff className="h-4 w-4" />
-                    ) : (
-                      <Eye className="h-4 w-4" />
-                    )}
-                  </button>
-                </div>
-
-                {(treasurerError || roleError) && (
-                  <p role="alert" className="text-xs font-medium text-red-700">
-                    {treasurerError || roleError}
-                  </p>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={isTreasurerBusy}
-                  className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-emerald-700 px-4 text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-60"
-                >
-                  {isTreasurerBusy
-                    ? 'Memproses...'
-                    : treasurerSubMode === 'activate'
-                    ? 'Aktifkan Akun Bendahara'
-                    : 'Masuk Bendahara'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowTreasurerMode(false);
-                    setTreasurerError(null);
-                    onClearErrors?.();
-                    onCancelTreasurerInvite?.();
-                  }}
-                  className="inline-flex h-8 w-full items-center justify-center text-xs font-semibold text-slate-500 hover:text-slate-900"
-                >
-                  {isCurrentlySignedInAsAdmin ? 'Kembali ke Admin' : 'Kembali ke halaman awal'}
-                </button>
-              </form>
-            </section>
-          ) : (
-          <section className="rounded-2xl border border-slate-200 bg-white p-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white">
-                  {adminMode === 'activate' ? (
-                    <TicketCheck className="h-4 w-4" />
-                  ) : (
-                    <ShieldCheck className="h-4 w-4" />
-                  )}
-                </div>
-                <h2 className="text-base font-bold text-slate-900">Admin</h2>
-              </div>
-
-              {!shouldHideTopModeSwitcher && (
-                <div className="grid grid-cols-2 rounded-lg bg-slate-100 p-0.5 text-[11px] font-semibold">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAdminMode('login');
-                      setActivationError(null);
-                      setShowResetForm(false);
-                      setResetError(null);
-                      setResetSuccess(null);
-                      onClearErrors?.();
-                    }}
-                    className={`rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
-                      adminMode === 'login'
-                        ? 'bg-white text-slate-900 shadow-2xs'
-                        : 'text-slate-500 hover:text-slate-800'
-                    }`}
-                  >
-                    Masuk
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAdminMode('activate');
-                      setAdminPasscodeError(null);
-                      setShowResetForm(false);
-                      setResetError(null);
-                      setResetSuccess(null);
-                      onClearErrors?.();
-                    }}
-                    className={`rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
-                      adminMode === 'activate'
-                        ? 'bg-white text-blue-700 shadow-2xs'
-                        : 'text-slate-500 hover:text-slate-800'
-                    }`}
-                  >
-                    Aktivasi Pembeli
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {adminMode === 'login' ? (
-              showResetForm ? (
+              {showResetForm && resetOrigin === 'treasurer' ? (
                 <form onSubmit={handleResetPasscodeSubmit} className="mt-3 space-y-2.5">
                   <p className="text-xs leading-relaxed text-slate-600">
-                    Masukkan Email Admin aktif yang dipakai saat aktivasi. Kami akan mengirim tautan atur ulang passcode ke email tersebut.
+                    Masukkan Email Bendahara aktif yang dipakai saat aktivasi. Kami akan mengirim tautan atur ulang passcode ke email tersebut.
                   </p>
 
                   <div className="relative">
                     <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                     <input
-                      id="portal-reset-email"
+                      id="portal-treasurer-reset-email"
                       type="email"
-                      aria-label="Email Admin untuk reset passcode"
+                      aria-label="Email Bendahara untuk reset passcode"
                       value={resetEmail}
                       onChange={(e) => setResetEmail(e.target.value)}
-                      placeholder="Email Admin aktif Anda"
+                      placeholder="Email Bendahara aktif Anda"
                       autoComplete="email"
                       required
-                      className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
+                      className="h-10 w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none"
                     />
                   </div>
 
@@ -785,7 +1058,7 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                     <button
                       type="submit"
                       disabled={isSendingReset}
-                      className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-sm font-bold text-white transition-colors hover:bg-blue-800 disabled:opacity-60"
+                      className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 text-sm font-bold text-white transition-colors hover:bg-emerald-800 disabled:opacity-60"
                     >
                       <Mail className="h-4 w-4" />
                       <span>
@@ -799,63 +1072,118 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                         setResetError(null);
                         setResetSuccess(null);
                       }}
-                      className="inline-flex h-9 w-full items-center justify-center text-xs font-semibold text-slate-600 hover:text-slate-900"
+                      className="inline-flex min-h-[40px] w-full items-center justify-center text-xs font-semibold text-slate-600 hover:text-slate-900"
                     >
-                      Kembali ke Masuk Admin
+                      Kembali ke Masuk Bendahara
                     </button>
                   </div>
                 </form>
               ) : (
-                <form onSubmit={handlePasscodeSubmit} className="mt-3 space-y-2">
-                  {authConfig?.canClaimAdminPasscode && (
-                    <p className="text-xs text-blue-800">
-                      Buat Email &amp; Passcode baru (min. 6 karakter).
+                <form onSubmit={handleTreasurerSubmit} className="mt-2.5 space-y-2">
+                  {treasurerSubMode === 'activate' && isCurrentlySignedInAsAdmin && (
+                    <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] leading-snug text-amber-900">
+                      Perangkat ini sedang masuk sebagai Admin. Gunakan{' '}
+                      <strong>email &amp; passcode khusus Bendahara</strong> (berbeda dari email Admin) untuk mengaktifkan akun ini.
                     </p>
                   )}
+                  {treasurerSubMode === 'activate' && (
+                    <>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          aria-label="Kode Undangan Bendahara"
+                          value={treasurerInviteCode}
+                          maxLength={CODE_KEY_MAX}
+                          onChange={(e) => {
+                            setTreasurerInviteCode(normalizeActivationCode(e.target.value));
+                            setTreasurerCodeCheck(null);
+                          }}
+                          placeholder="Kode (mis. BND-...)"
+                          required
+                          className="font-mono-num h-10 flex-1 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold uppercase focus:border-emerald-600 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleVerifyTreasurerCode()}
+                          disabled={isCheckingTreasurerCode}
+                          className="h-10 shrink-0 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
+                        >
+                          {isCheckingTreasurerCode ? 'Cek...' : 'Cek'}
+                        </button>
+                      </div>
+                      {treasurerCodeCheck && (
+                        <div
+                          className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${
+                            treasurerCodeCheck.valid
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                              : 'border-red-200 bg-red-50 text-red-800'
+                          }`}
+                        >
+                          {treasurerCodeCheck.message}
+                        </div>
+                      )}
+                      <input
+                        type="text"
+                        aria-label="Nama Bendahara"
+                        value={treasurerName}
+                        onChange={(e) => setTreasurerName(e.target.value)}
+                        placeholder="Nama Bendahara"
+                        maxLength={120}
+                        className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                      />
+                    </>
+                  )}
 
-                  <div className="relative">
-                    <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                    <input
-                      id="portal-admin-email"
-                      type="email"
-                      aria-label="Email Admin"
-                      value={adminEmail}
-                      onChange={(e) => setAdminEmail(e.target.value)}
-                      placeholder="Email Admin"
-                      autoComplete="email"
-                      required
-                      className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
-                    />
+                  <div>
+                    <div className="relative">
+                      <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="email"
+                        aria-label="Email Bendahara"
+                        value={treasurerEmail}
+                        onChange={(e) => setTreasurerEmail(e.target.value)}
+                        placeholder={
+                          treasurerSubMode === 'activate'
+                            ? 'Email Bendahara aktif (mis. bendahara@gmail.com)'
+                            : 'Email Bendahara'
+                        }
+                        autoComplete="email"
+                        required
+                        className="h-10 w-full rounded-xl border border-slate-300 bg-white pl-9 pr-3 text-sm focus:border-emerald-600 focus:outline-none"
+                      />
+                    </div>
+                    {treasurerSubMode === 'activate' && (
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Disarankan memakai email aktif agar bisa atur ulang passcode lewat fitur Lupa passcode.
+                      </p>
+                    )}
                   </div>
 
                   <div className="relative">
                     <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                     <input
-                      id="portal-admin-passcode"
-                      type={showPasscode ? 'text' : 'password'}
-                      aria-label="Passcode Admin"
-                      value={adminPasscode}
-                      onChange={(e) => setAdminPasscode(e.target.value)}
+                      type={showTreasurerPass ? 'text' : 'password'}
+                      aria-label="Passcode Bendahara"
+                      value={treasurerPasscode}
+                      onChange={(e) => setTreasurerPasscode(e.target.value)}
                       placeholder={
-                        authConfig?.canClaimAdminPasscode
+                        treasurerSubMode === 'activate'
                           ? 'Buat Passcode (min. 6)'
-                          : 'Passcode'
+                          : 'Passcode Bendahara'
                       }
                       autoComplete={
-                        authConfig?.canClaimAdminPasscode
-                          ? 'new-password'
-                          : 'current-password'
+                        treasurerSubMode === 'activate' ? 'new-password' : 'current-password'
                       }
                       required
-                      className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
+                      className="h-10 w-full rounded-xl border border-slate-300 bg-white pl-9 pr-10 text-sm focus:border-emerald-600 focus:outline-none"
                     />
                     <button
                       type="button"
-                      onClick={() => setShowPasscode((v) => !v)}
-                      aria-label={showPasscode ? 'Sembunyikan passcode' : 'Lihat passcode'}
+                      onClick={() => setShowTreasurerPass((v) => !v)}
+                      aria-label={showTreasurerPass ? 'Sembunyikan passcode' : 'Lihat passcode'}
                       className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 hover:text-slate-700"
                     >
-                      {showPasscode ? (
+                      {showTreasurerPass ? (
                         <EyeOff className="h-4 w-4" />
                       ) : (
                         <Eye className="h-4 w-4" />
@@ -863,211 +1191,102 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                     </button>
                   </div>
 
-                  {!authConfig?.canClaimAdminPasscode && (
+                  {treasurerSubMode === 'login' && (
                     <div className="flex justify-end">
                       <button
                         type="button"
                         onClick={() => {
-                          setResetEmail(adminEmail.trim());
+                          setShowTreasurerMode(true);
+                          setResetOrigin('treasurer');
+                          setResetEmail(treasurerEmail.trim());
                           setResetError(null);
                           setResetSuccess(null);
-                          setAdminPasscodeError(null);
+                          setTreasurerError(null);
                           onClearErrors?.();
                           setShowResetForm(true);
                         }}
-                        className="text-xs font-semibold text-blue-700 hover:text-blue-800 hover:underline"
+                        className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 hover:underline"
                       >
                         Lupa passcode?
                       </button>
                     </div>
                   )}
 
-                  {(adminPasscodeError || roleError) && (
+                  {treasurerVisibleError && (
                     <p role="alert" className="text-xs font-medium text-red-700">
-                      {adminPasscodeError || roleError}
+                      {treasurerVisibleError}
                     </p>
                   )}
 
                   <button
                     type="submit"
-                    disabled={isPasscodeLoading}
-                    className="mt-1 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 text-sm font-bold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:opacity-60 whitespace-nowrap"
+                    disabled={isTreasurerBusy}
+                    className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-60 whitespace-nowrap"
                   >
-                    <ShieldCheck className="h-4 w-4" />
+                    <TicketCheck className="h-4 w-4" />
                     <span>
-                      {isPasscodeLoading
+                      {isTreasurerBusy
                         ? 'Memproses...'
-                        : authConfig?.canClaimAdminPasscode
-                        ? 'Buat & Masuk Admin'
-                        : 'Masuk Admin'}
+                        : treasurerSubMode === 'activate'
+                        ? 'Aktifkan Akun Bendahara'
+                        : 'Masuk Bendahara'}
                     </span>
                   </button>
 
-                  {shouldHideTopModeSwitcher && (
+                  {isFocusedTreasurerCard && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowTreasurerMode(false);
+                        setTreasurerSubMode('login');
+                        setShowResetForm(false);
+                        setResetError(null);
+                        setResetSuccess(null);
+                        setTreasurerError(null);
+                        onClearErrors?.();
+                        onCancelTreasurerInvite?.();
+                        onDismissTreasurerLogin?.();
+                      }}
+                      className="inline-flex min-h-[40px] w-full items-center justify-center text-xs font-semibold text-slate-500 hover:text-slate-900"
+                    >
+                      {isCurrentlySignedInAsAdmin ? 'Kembali ke Admin' : 'Kembali ke halaman awal'}
+                    </button>
+                  )}
+
+                  {shouldHideTreasurerModeSwitcher && (
                     <div className="pt-0.5 text-center">
                       <button
                         type="button"
                         onClick={() => {
-                          setAdminMode('activate');
-                          setAdminPasscodeError(null);
+                          setShowTreasurerMode(true);
+                          setTreasurerSubMode('activate');
+                          setTreasurerError(null);
                           onClearErrors?.();
                         }}
-                        className="text-[11px] font-medium text-slate-400 hover:text-blue-700 transition-colors"
+                        className="text-[11px] font-medium text-slate-400 hover:text-emerald-700 transition-colors"
                       >
-                        Punya kode aktivasi desa baru?
+                        Punya kode undangan Bendahara baru?
                       </button>
                     </div>
                   )}
                 </form>
-              )
-            ) : (
-              <form onSubmit={handleActivateSubmit} className="mt-3 space-y-2">
-                <p className="text-[11px] leading-snug text-slate-500">
-                  Masukkan kode sekali pakai dari penjual untuk membuat ruang kerja desa Anda tanpa wajib login Google.
-                </p>
-
-                <div className="flex gap-1.5">
-                  <div className="relative flex-1">
-                    <TicketCheck className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                    <input
-                      id="portal-activation-code"
-                      type="text"
-                      aria-label="Kode Aktivasi"
-                      value={activationCode}
-                      maxLength={CODE_KEY_MAX}
-                      onChange={(e) => {
-                        setActivationCode(normalizeActivationCode(e.target.value));
-                        setCodeCheck(null);
-                      }}
-                      placeholder="Kode Aktivasi (mis. PAM-...)"
-                      autoComplete="off"
-                      required
-                      className="font-mono-num h-10 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-2.5 text-xs font-bold uppercase text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleVerifyCode()}
-                    disabled={isCheckingCode}
-                    className="h-10 shrink-0 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-bold text-blue-800 hover:bg-blue-100 disabled:opacity-60 whitespace-nowrap"
-                  >
-                    {isCheckingCode ? 'Cek...' : 'Cek Kode'}
-                  </button>
-                </div>
-
-                {codeCheck && (
-                  <div
-                    className={`flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] ${
-                      codeCheck.valid
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                        : 'border-red-200 bg-red-50 text-red-800'
-                    }`}
-                  >
-                    {codeCheck.valid ? (
-                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" />
-                    ) : (
-                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-700" />
-                    )}
-                    <span>
-                      {codeCheck.valid
-                        ? `Wilayah terikat: ${codeCheck.boundVillageName}`
-                        : codeCheck.message}
-                    </span>
-                  </div>
-                )}
-
-                <div>
-                  <div className="relative">
-                    <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                    <input
-                      id="portal-buyer-email"
-                      type="email"
-                      aria-label="Buat Email Admin"
-                      value={buyerEmail}
-                      onChange={(e) => setBuyerEmail(e.target.value)}
-                      placeholder="Email Admin aktif (mis. desa@gmail.com)"
-                      autoComplete="email"
-                      required
-                      className="h-10 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
-                    />
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-500">
-                    Disarankan memakai email aktif agar bisa atur ulang passcode lewat fitur Lupa passcode.
-                  </p>
-                </div>
-
-                <div className="relative">
-                  <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    id="portal-buyer-passcode"
-                    type={showBuyerPasscode ? 'text' : 'password'}
-                    aria-label="Buat Passcode Admin"
-                    value={buyerPasscode}
-                    onChange={(e) => setBuyerPasscode(e.target.value)}
-                    placeholder="Buat Passcode (min. 6 karakter)"
-                    autoComplete="new-password"
-                    required
-                    className="h-10 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowBuyerPasscode((v) => !v)}
-                    aria-label={
-                      showBuyerPasscode ? 'Sembunyikan passcode' : 'Lihat passcode'
-                    }
-                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 hover:text-slate-700"
-                  >
-                    {showBuyerPasscode ? (
-                      <EyeOff className="h-4 w-4" />
-                    ) : (
-                      <Eye className="h-4 w-4" />
-                    )}
-                  </button>
-                </div>
-
-                {(activationError || roleError) && (
-                  <p role="alert" className="text-xs font-medium text-red-700">
-                    {activationError || roleError}
-                  </p>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={isActivating}
-                  className="mt-1 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-sm font-bold text-white transition-colors hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-60 whitespace-nowrap"
-                >
-                  <TicketCheck className="h-4 w-4" />
-                  <span>
-                    {isActivating ? 'Mengaktifkan...' : 'Aktifkan Ruang Kerja'}
-                  </span>
-                </button>
-              </form>
-            )}
-          </section>
+              )}
+            </section>
           )}
         </main>
 
-        {/* Quiet Bottom Line with Bendahara & Seller Entry */}
-        <footer className="flex items-center justify-between gap-2 text-xs text-slate-400">
-          <button
-            type="button"
-            onClick={() => {
-              setShowTreasurerMode(true);
-              setTreasurerError(null);
-              onClearErrors?.();
-            }}
-            className="font-semibold text-emerald-700 hover:text-emerald-800 transition-colors whitespace-nowrap"
-          >
-            Login Bendahara
-          </button>
-          <button
-            type="button"
-            onClick={onOpenSellerPanel}
-            className="font-semibold text-slate-500 hover:text-blue-700 transition-colors whitespace-nowrap"
-          >
-            Panel Penjual
-          </button>
-        </footer>
+        {/* Quiet Bottom Line: Panel Penjual only on Main URL (hidden on ?desa= customer URL) */}
+        {!isVillageCustomerOnly && (
+          <footer className="flex items-center justify-end gap-2 text-xs text-slate-400 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenSellerPanel}
+              className="inline-flex min-h-[44px] items-center rounded-lg px-2 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-blue-700 transition-colors whitespace-nowrap shrink-0"
+            >
+              Panel Penjual
+            </button>
+          </footer>
+        )}
       </div>
     </div>
   );

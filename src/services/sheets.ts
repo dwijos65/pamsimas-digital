@@ -109,6 +109,27 @@ export function formatNumber(value: number): string {
   return new Intl.NumberFormat('id-ID').format(value);
 }
 
+export function formatThousandInput(raw: string | number, allowNegative = false): string {
+  const str = String(raw ?? '');
+  const isNegative = allowNegative && str.trimStart().startsWith('-');
+  const digitsOnly = str.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+  if (!digitsOnly) {
+    return isNegative ? '-' : '';
+  }
+  const formatted = new Intl.NumberFormat('id-ID').format(Number(digitsOnly));
+  return isNegative ? `-${formatted}` : formatted;
+}
+
+export function parseThousandInput(raw: string, allowNegative = false): number {
+  const str = String(raw ?? '');
+  const isNegative = allowNegative && str.trimStart().startsWith('-');
+  const digitsOnly = str.replace(/\D/g, '');
+  if (!digitsOnly) return 0;
+  const parsed = Number(digitsOnly);
+  if (!Number.isFinite(parsed)) return 0;
+  return isNegative ? -parsed : parsed;
+}
+
 export function normalizeWaPhone(raw: string): string {
   const digits = raw.replace(/\D/g, '');
   if (!digits) return '';

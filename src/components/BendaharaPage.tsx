@@ -38,7 +38,9 @@ import {
   DEFAULT_FINE_CONFIG,
   DEFAULT_TIER_TARIFF,
   formatRupiah,
+  formatThousandInput,
   normalizeWaPhone,
+  parseThousandInput,
 } from '../services/sheets';
 import {
   formatReceiptNo,
@@ -308,7 +310,7 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
     setEntryType(entry.type);
     setEntryDate(entry.date);
     setEntryCategory(entry.category);
-    setEntryAmount(String(entry.amount));
+    setEntryAmount(formatThousandInput(entry.amount));
     setEntryMethod(entry.method);
     setEntryCounterparty(entry.counterparty);
     setEntryDescription(entry.description);
@@ -319,7 +321,7 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
   const handleSubmitEntry = async (e: React.FormEvent) => {
     e.preventDefault();
     setEntryFormError(null);
-    const amountNum = Number(entryAmount.replace(/\D/g, ''));
+    const amountNum = parseThousandInput(entryAmount);
     if (!Number.isFinite(amountNum) || amountNum <= 0) {
       setEntryFormError('Nominal harus lebih besar dari Rp 0.');
       return;
@@ -408,14 +410,14 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
   };
 
   const handleOpenBalanceModal = () => {
-    setDraftOpeningBalance(String(cashSettings.openingBalance || 0));
+    setDraftOpeningBalance(formatThousandInput(cashSettings.openingBalance || 0, true));
     setDraftOpeningDate(cashSettings.openingBalanceDate || todayIsoDate());
     setShowBalanceModal(true);
   };
 
   const handleSaveOpeningBalance = async (e: React.FormEvent) => {
     e.preventDefault();
-    const parsed = Number(draftOpeningBalance.replace(/[^\d-]/g, ''));
+    const parsed = parseThousandInput(draftOpeningBalance, true);
     if (!Number.isFinite(parsed)) return;
     setIsSavingSettings(true);
     try {
@@ -1448,8 +1450,8 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
                   inputMode="numeric"
                   required
                   value={entryAmount}
-                  onChange={(e) => setEntryAmount(e.target.value.replace(/\D/g, ''))}
-                  placeholder="Contoh: 150000"
+                  onChange={(e) => setEntryAmount(formatThousandInput(e.target.value))}
+                  placeholder="Contoh: 150.000"
                   className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 font-mono-num text-sm font-bold text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
               </div>
@@ -1588,8 +1590,9 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
                   inputMode="numeric"
                   value={draftOpeningBalance}
                   onChange={(e) =>
-                    setDraftOpeningBalance(e.target.value.replace(/[^\d-]/g, ''))
+                    setDraftOpeningBalance(formatThousandInput(e.target.value, true))
                   }
+                  placeholder="Contoh: 500.000"
                   className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 font-mono-num text-sm font-bold focus:border-blue-600 focus:outline-none"
                 />
               </div>

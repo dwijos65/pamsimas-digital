@@ -52,11 +52,13 @@ import {
   formatIndonesianDate,
   formatNumber,
   formatRupiah,
+  formatThousandInput,
   getCurrentIndonesianPeriode,
   getFineTargetMonthInfo,
   getSpreadsheetMetadata,
   isFineEffectiveOnDate,
   parseExcelFileToMeterRows,
+  parseThousandInput,
   readSheetData,
   resolveFineEffectiveDate,
   SheetsApiError,
@@ -249,16 +251,16 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   const [pageSize, setPageSize] = useState<number>(50);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [bulkPriceInput, setBulkPriceInput] = useState<string>(
-    String(DEFAULT_TIER_TARIFF.tier1Price)
+    formatThousandInput(DEFAULT_TIER_TARIFF.tier1Price)
   );
   const [bulkTier2Input, setBulkTier2Input] = useState<string>(
-    String(DEFAULT_TIER_TARIFF.tier2Price)
+    formatThousandInput(DEFAULT_TIER_TARIFF.tier2Price)
   );
   const [bulkFineInput, setBulkFineInput] = useState<string>(
-    String(DEFAULT_FINE_CONFIG.baseFine)
+    formatThousandInput(DEFAULT_FINE_CONFIG.baseFine)
   );
   const [bulkAdminFeeInput, setBulkAdminFeeInput] = useState<string>(
-    String(DEFAULT_ADMIN_FEE_CONFIG.monthlyAdminFee)
+    formatThousandInput(DEFAULT_ADMIN_FEE_CONFIG.monthlyAdminFee)
   );
   const [nextMonthPeriode, setNextMonthPeriode] = useState<string>(() =>
     getCurrentIndonesianPeriode()
@@ -581,7 +583,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       noWa,
       meterAwal: standMeter,
       meterAkhir: null,
-      harga: Number(bulkPriceInput) || defaultPrice,
+      harga: parseThousandInput(bulkPriceInput) || defaultPrice,
       telatBulan: 0,
       status: 'Belum Lunas',
       periode: activePeriode,
@@ -611,10 +613,10 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   };
 
   const handleApplyBulkPrice = () => {
-    const parsed1 = Number(bulkPriceInput);
-    const parsed2 = Number(bulkTier2Input);
-    const parsedFine = Number(bulkFineInput);
-    const parsedAdmin = Number(bulkAdminFeeInput);
+    const parsed1 = parseThousandInput(bulkPriceInput);
+    const parsed2 = parseThousandInput(bulkTier2Input);
+    const parsedFine = parseThousandInput(bulkFineInput);
+    const parsedAdmin = parseThousandInput(bulkAdminFeeInput);
     if (
       !Number.isFinite(parsed1) ||
       parsed1 < 0 ||
@@ -2323,45 +2325,45 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                   1–30 m³
                 </span>
                 <input
-                  type="number"
-                  min={0}
+                  type="text"
+                  inputMode="numeric"
                   value={bulkPriceInput}
-                  onChange={(e) => setBulkPriceInput(e.target.value)}
+                  onChange={(e) => setBulkPriceInput(formatThousandInput(e.target.value))}
                   aria-label="Tarif 1 sampai 30 meter kubik"
-                  className="font-mono-num w-20 px-2 py-1.5 text-xs font-semibold text-slate-900 focus:outline-none"
+                  className="font-mono-num w-24 px-2 py-1.5 text-xs font-semibold text-slate-900 focus:outline-none"
                 />
                 <span className="bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 border-x border-slate-300 whitespace-nowrap">
                   ≥31 m³
                 </span>
                 <input
-                  type="number"
-                  min={0}
+                  type="text"
+                  inputMode="numeric"
                   value={bulkTier2Input}
-                  onChange={(e) => setBulkTier2Input(e.target.value)}
+                  onChange={(e) => setBulkTier2Input(formatThousandInput(e.target.value))}
                   aria-label="Tarif 31 meter kubik ke atas"
-                  className="font-mono-num w-20 px-2 py-1.5 text-xs font-semibold text-slate-900 focus:outline-none"
+                  className="font-mono-num w-24 px-2 py-1.5 text-xs font-semibold text-slate-900 focus:outline-none"
                 />
                 <span className="bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 border-x border-slate-300 whitespace-nowrap">
                   Denda
                 </span>
                 <input
-                  type="number"
-                  min={0}
+                  type="text"
+                  inputMode="numeric"
                   value={bulkFineInput}
-                  onChange={(e) => setBulkFineInput(e.target.value)}
+                  onChange={(e) => setBulkFineInput(formatThousandInput(e.target.value))}
                   aria-label="Denda dasar keterlambatan"
-                  className="font-mono-num w-20 px-2 py-1.5 text-xs font-semibold text-slate-900 focus:outline-none"
+                  className="font-mono-num w-24 px-2 py-1.5 text-xs font-semibold text-slate-900 focus:outline-none"
                 />
                 <span className="bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 border-x border-slate-300 whitespace-nowrap">
                   Admin
                 </span>
                 <input
-                  type="number"
-                  min={0}
+                  type="text"
+                  inputMode="numeric"
                   value={bulkAdminFeeInput}
-                  onChange={(e) => setBulkAdminFeeInput(e.target.value)}
+                  onChange={(e) => setBulkAdminFeeInput(formatThousandInput(e.target.value))}
                   aria-label="Biaya admin bulanan"
-                  className="font-mono-num w-20 px-2 py-1.5 text-xs font-semibold text-slate-900 focus:outline-none"
+                  className="font-mono-num w-24 px-2 py-1.5 text-xs font-semibold text-slate-900 focus:outline-none"
                 />
                 <button
                   type="button"
@@ -2947,9 +2949,9 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
 
                       <td className="border border-slate-300 p-0">
                         <input
-                          type="number"
-                          min={0}
-                          value={row.harga}
+                          type="text"
+                          inputMode="numeric"
+                          value={formatNumber(row.harga)}
                           data-grid-row={rIdx}
                           data-grid-col={6}
                           onKeyDown={(e) => handleCellKeyDown(e, rIdx, 6)}
@@ -2957,7 +2959,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                             updateCell(
                               row.sheetRowNumber,
                               'harga',
-                              Math.max(0, Number(e.target.value) || 0)
+                              Math.max(0, parseThousandInput(e.target.value))
                             )
                           }
                           className="font-mono-num h-9 w-full bg-transparent px-2.5 text-right text-slate-800 focus:bg-white focus:outline-2 focus:-outline-offset-2 focus:outline-blue-600"

@@ -223,6 +223,42 @@ export const TreasurerAccountsModal: React.FC<TreasurerAccountsModalProps> = ({
                 </div>
               )}
 
+              {/* Permanent Bookmarkable Login Link */}
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Link Login Permanen Bendahara
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-600">
+                      Bisa dipakai berulang kali &amp; disimpan (bookmark) di HP Bendahara untuk masuk kembali tanpa kode undangan.
+                    </p>
+                    <p className="mt-1.5 font-mono-num text-[11px] font-medium text-emerald-900 truncate">
+                      {`${baseUrl}?login=bendahara`}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleCopy(`${baseUrl}?login=bendahara`, 'permanent_login_link')
+                    }
+                    className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-4 text-xs font-bold text-white hover:bg-emerald-800 transition-colors whitespace-nowrap"
+                  >
+                    {copiedKey === 'permanent_login_link' ? (
+                      <>
+                        <Check className="h-4 w-4" />
+                        <span>Tersalin</span>
+                      </>
+                    ) : (
+                      <>
+                        <Link2 className="h-4 w-4" />
+                        <span>Salin Link Login</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
               {/* Create Invite Form */}
               <form
                 onSubmit={handleCreateInvite}

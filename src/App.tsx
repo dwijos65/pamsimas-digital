@@ -156,6 +156,25 @@ export default function App() {
     }
   }, []);
 
+  const [openTreasurerLoginOnPortal, setOpenTreasurerLoginOnPortal] = useState<boolean>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('login')?.toLowerCase() === 'bendahara';
+  });
+
+  const clearLoginQueryParam = useCallback(() => {
+    setOpenTreasurerLoginOnPortal(false);
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.get('login')?.toLowerCase() === 'bendahara') {
+        url.searchParams.delete('login');
+        const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+        window.history.replaceState({}, '', nextUrl || '/');
+      }
+    } catch {
+      // ignore URL errors
+    }
+  }, []);
+
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('page') === 'admin') {
@@ -392,6 +411,11 @@ export default function App() {
         // Check if user is an authorized separate Treasurer account
         const membership = await loadUserMembership(user.uid);
         if (membership) {
+          try {
+            localStorage.setItem('pamsimas_device_treasurer_registered_v1', '1');
+          } catch {
+            // ignore storage errors
+          }
           setStaffRole('treasurer');
           setTreasurerMember(membership);
           setAdminEmail(membership.email || user.email || null);
@@ -620,6 +644,11 @@ export default function App() {
       setAdminEmail(membership.email || email);
       setUserRole('admin');
       setActiveTab('treasurer');
+      try {
+        localStorage.setItem('pamsimas_device_treasurer_registered_v1', '1');
+      } catch {
+        // ignore storage errors
+      }
       if (membership.status === 'active') {
         const trTenant = await loadTenantAsTreasurer(membership.tenantId);
         setActiveTenant(trTenant);
@@ -658,6 +687,11 @@ export default function App() {
       setUserRole('admin');
       clearBendaharaQueryParam();
       setActiveTab('treasurer');
+      try {
+        localStorage.setItem('pamsimas_device_treasurer_registered_v1', '1');
+      } catch {
+        // ignore storage errors
+      }
       if (tenant.status === 'active') {
         setIsLoadingCloudWorkbook(true);
         try {
@@ -675,6 +709,7 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    const wasTreasurer = userRole === 'admin' && staffRole === 'treasurer';
     await Promise.all([logout(), signOutFirebaseUser()]);
     lastSyncedSignaturesRef.current = null;
     setUserRole('guest');
@@ -691,6 +726,7 @@ export default function App() {
     setShowSellerPanel(false);
     setCloudSyncState('idle');
     setCloudSyncError(null);
+    setOpenTreasurerLoginOnPortal(wasTreasurer);
     setActiveTab('customer');
   };
 
@@ -1007,8 +1043,10 @@ export default function App() {
         onTreasurerLogin={handleTreasurerLogin}
         onActivateTreasurer={handleActivateTreasurer}
         initialTreasurerCode={pendingTreasurerInviteCode}
+        initialShowTreasurerLogin={openTreasurerLoginOnPortal}
         isCurrentlySignedInAsAdmin={userRole === 'admin' && staffRole === 'owner'}
         onCancelTreasurerInvite={clearBendaharaQueryParam}
+        onDismissTreasurerLogin={clearLoginQueryParam}
         onOpenSellerPanel={() => setShowSellerPanel(true)}
         onOpenGuide={() => setActiveTab('guide')}
         onClearErrors={() => setRoleError(null)}
