@@ -572,54 +572,56 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid w-full grid-cols-2 gap-2 lg:flex lg:w-auto lg:flex-wrap lg:items-center">
             <select
               aria-label="Pilih periode kas"
               value={activePeriode}
               onChange={(e) => setSelectedPeriode(e.target.value)}
-              className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 focus:border-blue-600 focus:outline-none"
+              className="h-10 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-800 focus:border-blue-600 focus:outline-none lg:h-9 lg:w-auto lg:px-3"
             >
               {periodesList.map((p) => (
                 <option key={p} value={p}>
-                  Periode: {p}
+                  {p}
                 </option>
               ))}
             </select>
 
             <button
               type="button"
-              onClick={() => openAddEntry('income')}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-700 px-3 text-xs font-bold text-white hover:bg-emerald-800 whitespace-nowrap shrink-0"
+              onClick={handleOpenBalanceModal}
+              className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap lg:h-9 lg:w-auto lg:shrink-0"
             >
-              <ArrowDownLeft className="h-3.5 w-3.5" />
+              <Settings2 className="h-3.5 w-3.5 shrink-0" />
+              <span>Saldo Awal</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openAddEntry('income')}
+              className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3 text-xs font-bold text-white hover:bg-emerald-800 whitespace-nowrap lg:h-9 lg:w-auto lg:shrink-0"
+            >
+              <ArrowDownLeft className="h-3.5 w-3.5 shrink-0" />
               <span>Catat Masuk</span>
             </button>
 
             <button
               type="button"
               onClick={() => openAddEntry('expense')}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-red-700 px-3 text-xs font-bold text-white hover:bg-red-800 whitespace-nowrap shrink-0"
+              className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-red-700 px-3 text-xs font-bold text-white hover:bg-red-800 whitespace-nowrap lg:h-9 lg:w-auto lg:shrink-0"
             >
-              <ArrowUpRight className="h-3.5 w-3.5" />
+              <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
               <span>Catat Keluar</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleOpenBalanceModal}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-            >
-              <Settings2 className="h-3.5 w-3.5" />
-              <span>Saldo Awal</span>
             </button>
 
             <button
               type="button"
               onClick={() => void handleSyncPaidBills()}
               disabled={isSyncing || !workbook}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap shrink-0"
+              className={`inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap lg:h-9 lg:w-auto lg:shrink-0 ${
+                staffRole === 'owner' && onOpenTreasurerAccounts ? '' : 'col-span-2'
+              }`}
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isSyncing ? 'animate-spin' : ''}`} />
               <span>Sinkronkan Lunas</span>
             </button>
 
@@ -627,9 +629,9 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
               <button
                 type="button"
                 onClick={onOpenTreasurerAccounts}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap lg:h-9 lg:w-auto lg:shrink-0"
               >
-                <Users className="h-3.5 w-3.5" />
+                <Users className="h-3.5 w-3.5 shrink-0" />
                 <span>Akun Bendahara</span>
               </button>
             )}
@@ -669,10 +671,10 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
       </section>
 
       {/* 4-KPI Summary Strip */}
-      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
+      <section className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
           <p className="text-xs font-medium text-slate-500">Saldo Awal</p>
-          <p className="mt-1.5 font-mono-num text-xl font-extrabold text-slate-900 truncate">
+          <p className="mt-1.5 font-mono-num text-[15px] min-[400px]:text-base sm:text-xl font-extrabold text-slate-900 leading-tight whitespace-nowrap">
             {formatRupiah(summary.openingBalance)}
           </p>
           <p className="mt-1 text-[11px] text-slate-400">
@@ -680,9 +682,9 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
           <p className="text-xs font-medium text-slate-500">Total Pemasukan</p>
-          <p className="mt-1.5 font-mono-num text-xl font-extrabold text-emerald-700 truncate">
+          <p className="mt-1.5 font-mono-num text-[15px] min-[400px]:text-base sm:text-xl font-extrabold text-emerald-700 leading-tight whitespace-nowrap">
             {formatRupiah(summary.totalIncome)}
           </p>
           <p className="mt-1 text-[11px] text-slate-400">
@@ -690,9 +692,9 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
           <p className="text-xs font-medium text-slate-500">Total Pengeluaran</p>
-          <p className="mt-1.5 font-mono-num text-xl font-extrabold text-red-700 truncate">
+          <p className="mt-1.5 font-mono-num text-[15px] min-[400px]:text-base sm:text-xl font-extrabold text-red-700 leading-tight whitespace-nowrap">
             {formatRupiah(summary.totalExpense)}
           </p>
           <p className="mt-1 text-[11px] text-slate-400">
@@ -700,9 +702,9 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
           <p className="text-xs font-medium text-slate-500">Saldo Akhir</p>
-          <p className="mt-1.5 font-mono-num text-xl font-extrabold text-blue-700 truncate">
+          <p className="mt-1.5 font-mono-num text-[15px] min-[400px]:text-base sm:text-xl font-extrabold text-blue-700 leading-tight whitespace-nowrap">
             {formatRupiah(summary.closingBalance)}
           </p>
           <p className="mt-1 text-[11px] text-slate-400">
@@ -713,27 +715,34 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
 
       {/* Main Tabbed Surface */}
       <section className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 pt-3 sm:px-5">
-          <div className="flex items-center gap-5 overflow-x-auto text-xs sm:text-sm font-semibold">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 pt-3 sm:px-5">
+          <div className="flex min-w-0 items-center gap-3 sm:gap-5 overflow-x-auto text-[11px] sm:text-sm font-semibold">
             {(
               [
-                { id: 'ledger', label: `Buku Kas Harian (${summary.rows.length})` },
-                { id: 'arrears', label: `Tunggakan Warga (${unpaidRows.length})` },
-                { id: 'reports', label: 'Rekap & Laporan' },
-                { id: 'categories', label: 'Kategori Biaya' },
-              ] as const
+                { id: 'ledger', label: `Buku Kas (${summary.rows.length})` },
+                { id: 'arrears', label: `Tunggakan (${unpaidRows.length})` },
+                { id: 'reports', label: 'Rekap' },
+                { id: 'categories', label: 'Kategori', desktopLabel: 'Kategori Biaya' },
+              ] as Array<{ id: typeof subTab; label: string; desktopLabel?: string }>
             ).map((t) => (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => setSubTab(t.id)}
-                className={`border-b-2 pb-3 transition-colors whitespace-nowrap shrink-0 ${
+                className={`border-b-2 pb-2.5 sm:pb-3 transition-colors whitespace-nowrap shrink-0 ${
                   subTab === t.id
                     ? 'border-blue-700 text-blue-800'
                     : 'border-transparent text-slate-500 hover:text-slate-900'
                 }`}
               >
-                {t.label}
+                {t.desktopLabel ? (
+                  <>
+                    <span className="sm:hidden">{t.label}</span>
+                    <span className="hidden sm:inline">{t.desktopLabel}</span>
+                  </>
+                ) : (
+                  t.label
+                )}
               </button>
             ))}
           </div>
@@ -743,19 +752,21 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
               type="button"
               onClick={() => void onRefreshCash()}
               disabled={isLoadingCash}
-              className="mb-2 inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-blue-700 whitespace-nowrap"
+              aria-label="Segarkan data kas"
+              title="Segarkan"
+              className="mb-2 inline-flex h-8 w-8 sm:w-auto sm:px-2 items-center justify-center gap-1 rounded-lg text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-blue-700 whitespace-nowrap shrink-0 disabled:opacity-50"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${isLoadingCash ? 'animate-spin' : ''}`} />
-              <span>Segarkan</span>
+              <RefreshCw className={`h-4 w-4 sm:h-3.5 sm:w-3.5 ${isLoadingCash ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Segarkan</span>
             </button>
           )}
         </div>
 
-        {/* Sub-Tab 1: Buku Kas Harian */}
+        {/* Sub-Tab 1: Buku Kas */}
         {subTab === 'ledger' && (
-          <div className="p-4 sm:p-5 space-y-4">
+          <div className="p-3.5 sm:p-5 space-y-4">
             <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-              <div className="relative flex-1 max-w-sm">
+              <div className="relative flex-1 sm:max-w-sm">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
@@ -765,7 +776,7 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
                   className="h-9 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
                 />
               </div>
-              <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+              <div className="flex w-full items-center gap-1 text-[11px] sm:w-auto sm:gap-1.5 sm:text-xs font-semibold">
                 {(
                   [
                     { id: 'all', label: 'Semua' },
@@ -778,7 +789,7 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
                     key={f.id}
                     type="button"
                     onClick={() => setLedgerFilter(f.id)}
-                    className={`h-8 rounded-lg border px-2.5 whitespace-nowrap ${
+                    className={`h-8 flex-1 sm:flex-none rounded-lg border px-1.5 sm:px-2.5 text-center whitespace-nowrap ${
                       ledgerFilter === f.id
                         ? 'border-blue-700 bg-blue-50 text-blue-800'
                         : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
@@ -1017,29 +1028,34 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
                   className="h-9 w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
                 />
               </div>
-              <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+              <div className="grid w-full grid-cols-2 gap-1.5 text-[11px] sm:flex sm:w-auto sm:items-center sm:text-xs font-semibold">
                 <button
                   type="button"
                   onClick={() => setArrearsFilter('all')}
-                  className={`h-8 rounded-lg border px-3 whitespace-nowrap ${
+                  className={`h-8 w-full sm:w-auto rounded-lg border px-2 sm:px-3 text-center whitespace-nowrap ${
                     arrearsFilter === 'all'
                       ? 'border-blue-700 bg-blue-50 text-blue-800'
                       : 'border-slate-200 bg-white text-slate-600'
                   }`}
                 >
-                  Semua Belum Lunas ({unpaidRows.length})
+                  <span className="sm:hidden">Belum Lunas ({unpaidRows.length})</span>
+                  <span className="hidden sm:inline">Semua Belum Lunas ({unpaidRows.length})</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setArrearsFilter('overdue')}
-                  className={`h-8 rounded-lg border px-3 whitespace-nowrap ${
+                  className={`h-8 w-full sm:w-auto rounded-lg border px-2 sm:px-3 text-center whitespace-nowrap ${
                     arrearsFilter === 'overdue'
                       ? 'border-red-700 bg-red-50 text-red-800'
                       : 'border-slate-200 bg-white text-slate-600'
                   }`}
                 >
-                  Menunggak ≥ 1 Bulan (
-                  {unpaidRows.filter((r) => r.telatBulan >= 1).length})
+                  <span className="sm:hidden">
+                    Menunggak ({unpaidRows.filter((r) => r.telatBulan >= 1).length})
+                  </span>
+                  <span className="hidden sm:inline">
+                    Menunggak ≥ 1 Bulan ({unpaidRows.filter((r) => r.telatBulan >= 1).length})
+                  </span>
                 </button>
               </div>
             </div>

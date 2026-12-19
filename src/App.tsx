@@ -1067,7 +1067,7 @@ export default function App() {
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       {/* Clean Top Bar */}
       <header className="no-print sticky top-0 z-40 border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4 sm:gap-8 px-4 py-3.5 sm:px-6">
+        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-2 sm:gap-8 px-3 py-2.5 sm:px-6 sm:py-3.5">
           <a
             href="#cek-tagihan"
             onClick={(e) => {
@@ -1078,17 +1078,19 @@ export default function App() {
                 setActiveTab('customer');
               }
             }}
-            className="flex items-center gap-2.5 text-base sm:text-lg font-extrabold tracking-tight text-blue-800 whitespace-nowrap shrink-0"
+            className="flex items-center gap-1.5 sm:gap-2.5 text-sm sm:text-lg font-extrabold tracking-tight text-blue-800 whitespace-nowrap shrink-0"
           >
             <img
               src="/assets/aistudio/IMG-20261217-WA6330_687e64de.jpg"
               alt="Ikon PAMSIMAS Digital"
-              className="h-8 w-8 shrink-0 rounded-lg object-cover object-top"
+              className="h-7 w-7 sm:h-8 sm:w-8 shrink-0 rounded-lg object-cover object-top"
             />
-            <span>PAMSIMAS Digital</span>
+            <span>
+              PAMSIMAS<span className="hidden min-[430px]:inline"> Digital</span>
+            </span>
           </a>
 
-          <nav className="flex items-center gap-3 sm:gap-6 text-xs sm:text-sm font-semibold text-slate-600">
+          <nav className="flex items-center gap-2.5 sm:gap-6 text-[11px] sm:text-sm font-semibold text-slate-600 shrink-0">
             {userRole === 'admin' && staffRole === 'owner' && (
               <>
                 <button
@@ -1100,8 +1102,7 @@ export default function App() {
                       : 'border-transparent hover:text-slate-900'
                   }`}
                 >
-                  <span className="sm:hidden">Lapangan</span>
-                  <span className="hidden sm:inline">Mode Lapangan</span>
+                  <span>Catat Meter</span>
                 </button>
                 <button
                   type="button"
