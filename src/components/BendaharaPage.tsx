@@ -18,7 +18,6 @@ import {
   Search,
   Settings2,
   Trash2,
-  Users,
   Wallet,
   X,
 } from 'lucide-react';
@@ -79,7 +78,6 @@ interface BendaharaPageProps {
   onSaveCashSettings: (settings: CashSettings) => Promise<void>;
   onSyncAllPaidBills: () => Promise<{ syncedCount: number; voidedCount: number }>;
   onMarkBillPaid: (row: ComputedMeterRow, periodeName: string) => Promise<void>;
-  onOpenTreasurerAccounts?: () => void;
   onRefreshCash?: () => Promise<void>;
 }
 
@@ -98,7 +96,6 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
   onSaveCashSettings,
   onSyncAllPaidBills,
   onMarkBillPaid,
-  onOpenTreasurerAccounts,
   onRefreshCash,
 }) => {
   const [subTab, setSubTab] = useState<SubTab>('ledger');
@@ -618,24 +615,11 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
               type="button"
               onClick={() => void handleSyncPaidBills()}
               disabled={isSyncing || !workbook}
-              className={`inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap lg:h-9 lg:w-auto lg:shrink-0 ${
-                staffRole === 'owner' && onOpenTreasurerAccounts ? '' : 'col-span-2'
-              }`}
+              className="col-span-2 inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap lg:col-span-1 lg:h-9 lg:w-auto lg:shrink-0"
             >
               <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isSyncing ? 'animate-spin' : ''}`} />
               <span>Sinkronkan Lunas</span>
             </button>
-
-            {staffRole === 'owner' && onOpenTreasurerAccounts && (
-              <button
-                type="button"
-                onClick={onOpenTreasurerAccounts}
-                className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap lg:h-9 lg:w-auto lg:shrink-0"
-              >
-                <Users className="h-3.5 w-3.5 shrink-0" />
-                <span>Akun Bendahara</span>
-              </button>
-            )}
           </div>
         </div>
 
@@ -920,10 +904,11 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
                                     </button>
                                   </>
                                 )}
-                                {staffRole === 'owner' && onDeleteCashEntry && (
+                                {staffRole === 'treasurer' && onDeleteCashEntry && (
                                   <button
                                     type="button"
-                                    title="Hapus Permanen (Admin)"
+                                    title="Hapus Permanen"
+                                    aria-label="Hapus transaksi kas permanen"
                                     onClick={() => void onDeleteCashEntry(row.entryId)}
                                     className="rounded-md border border-slate-200 p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700"
                                   >
@@ -1002,6 +987,17 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
                                 className="inline-flex h-7 items-center gap-1 rounded-md border border-red-200 px-2 text-[11px] font-semibold text-red-700"
                               >
                                 <span>Batal</span>
+                              </button>
+                            )}
+                            {staffRole === 'treasurer' && onDeleteCashEntry && (
+                              <button
+                                type="button"
+                                title="Hapus Permanen"
+                                aria-label="Hapus transaksi kas permanen"
+                                onClick={() => void onDeleteCashEntry(row.entryId)}
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 text-slate-400 hover:bg-red-50 hover:text-red-700"
+                              >
+                                <Trash2 className="h-3 w-3" />
                               </button>
                             )}
                           </div>

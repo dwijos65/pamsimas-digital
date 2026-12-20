@@ -539,10 +539,12 @@ service cloud.firestore {
             isSeller() &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'name', 'updatedAt'])
           ) ||
-          // Action 2: Active buyer admin updates workspace settings/periods
+          // Action 2: Active buyer admin or active treasurer updates workspace settings/periods
           (
-            existing().ownerUid == request.auth.uid &&
-            existing().status == 'active' &&
+            (
+              (existing().ownerUid == request.auth.uid && existing().status == 'active') ||
+              isActiveTenantTreasurer(tenantId)
+            ) &&
             incoming().status == 'active' &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'activePeriode', 'periodes',
@@ -562,15 +564,15 @@ service cloud.firestore {
           incoming().tenantId == tenantId &&
           incoming().periodId == periodId &&
           incoming().updatedAt == request.time &&
-          isActiveTenantOwner(tenantId);
+          isActiveTenantStaff(tenantId);
         allow update: if isValidId(tenantId) && isValidId(periodId) &&
           isValidTenantPeriod(incoming()) &&
           incoming().tenantId == existing().tenantId &&
           incoming().periodId == existing().periodId &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['periodeName', 'rowCount', 'chunkCount', 'updatedAt']) &&
-          isActiveTenantOwner(tenantId);
-        allow delete: if isValidId(tenantId) && isValidId(periodId) && isActiveTenantOwner(tenantId);
+          isActiveTenantStaff(tenantId);
+        allow delete: if isValidId(tenantId) && isValidId(periodId) && isActiveTenantStaff(tenantId);
 
         // Meter Row Chunks (max 100 rows per chunk)
         match /chunks/{chunkId} {
@@ -582,24 +584,16 @@ service cloud.firestore {
             incoming().periodId == periodId &&
             incoming().chunkId == chunkId &&
             incoming().updatedAt == request.time &&
-            isActiveTenantOwner(tenantId);
+            isActiveTenantStaff(tenantId);
           allow update: if isValidId(tenantId) && isValidId(periodId) && isValidId(chunkId) &&
             isValidTenantPeriodChunk(incoming()) &&
             incoming().tenantId == existing().tenantId &&
             incoming().periodId == existing().periodId &&
             incoming().chunkId == existing().chunkId &&
-            incoming().updatedAt == request.time && (
-              (
-                isActiveTenantOwner(tenantId) &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['chunkIndex', 'rows', 'updatedAt'])
-              ) || (
-                // Treasurer can update existing row payment statuses without adding/deleting rows
-                isActiveTenantTreasurer(tenantId) &&
-                incoming().rows.size() == existing().rows.size() &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['rows', 'updatedAt'])
-              )
-            );
-          allow delete: if isValidId(tenantId) && isValidId(periodId) && isValidId(chunkId) && isActiveTenantOwner(tenantId);
+            incoming().updatedAt == request.time &&
+            isActiveTenantStaff(tenantId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['chunkIndex', 'rows', 'updatedAt']);
+          allow delete: if isValidId(tenantId) && isValidId(periodId) && isValidId(chunkId) && isActiveTenantStaff(tenantId);
         }
       }
 
@@ -643,15 +637,15 @@ service cloud.firestore {
         allow delete: if isValidId(tenantId) && isValidId(uid) && isActiveTenantOwner(tenantId);
       }
 
-      // Cash Book Settings (opening balance & categories)
+      // Cash Book Settings (strictly Treasurer-only; blocked from Admin/owner and Seller)
       match /cashConfig/{configId} {
-        allow get: if isValidId(tenantId) && isValidId(configId) && isActiveTenantStaff(tenantId);
-        allow list: if isActiveTenantStaff(tenantId) && resource.data.tenantId == tenantId;
+        allow get: if isValidId(tenantId) && isValidId(configId) && isActiveTenantTreasurer(tenantId);
+        allow list: if isActiveTenantTreasurer(tenantId) && resource.data.tenantId == tenantId;
         allow create: if isValidId(tenantId) && isValidId(configId) &&
           isValidCashConfig(incoming()) &&
           incoming().tenantId == tenantId &&
           incoming().updatedAt == request.time &&
-          isActiveTenantStaff(tenantId);
+          isActiveTenantTreasurer(tenantId);
         allow update: if isValidId(tenantId) && isValidId(configId) &&
           isValidCashConfig(incoming()) &&
           incoming().tenantId == existing().tenantId &&
@@ -659,20 +653,20 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly([
             'openingBalance', 'openingBalanceDate', 'incomeCategories', 'expenseCategories', 'updatedAt'
           ]) &&
-          isActiveTenantStaff(tenantId);
+          isActiveTenantTreasurer(tenantId);
         allow delete: if false;
       }
 
-      // Cash Book Daily Entries (private, never mirrored to publicTenants)
+      // Cash Book Daily Entries (private, strictly Treasurer-only; blocked from Admin/owner and Seller)
       match /cashEntries/{entryId} {
-        allow get: if isValidId(tenantId) && isValidId(entryId) && isActiveTenantStaff(tenantId);
-        allow list: if isActiveTenantStaff(tenantId) && resource.data.tenantId == tenantId;
+        allow get: if isValidId(tenantId) && isValidId(entryId) && isActiveTenantTreasurer(tenantId);
+        allow list: if isActiveTenantTreasurer(tenantId) && resource.data.tenantId == tenantId;
         allow create: if isValidId(tenantId) && isValidId(entryId) &&
           isValidCashEntry(incoming()) &&
           incoming().tenantId == tenantId &&
           incoming().entryId == entryId &&
           incoming().updatedAt == request.time &&
-          isActiveTenantStaff(tenantId);
+          isActiveTenantTreasurer(tenantId);
         allow update: if isValidId(tenantId) && isValidId(entryId) &&
           isValidCashEntry(incoming()) &&
           incoming().tenantId == existing().tenantId &&
@@ -684,8 +678,8 @@ service cloud.firestore {
             'description', 'counterparty', 'method', 'source', 'sourceRef',
             'status', 'voidReason', 'recordedBy', 'recordedRole', 'updatedAtMs', 'updatedAt'
           ]) &&
-          isActiveTenantStaff(tenantId);
-        allow delete: if isValidId(tenantId) && isValidId(entryId) && isActiveTenantOwner(tenantId);
+          isActiveTenantTreasurer(tenantId);
+        allow delete: if isValidId(tenantId) && isValidId(entryId) && isActiveTenantTreasurer(tenantId);
       }
     }
 
@@ -701,9 +695,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time && (
           isSeller() || (
             incoming().status == 'active' &&
-            exists(/databases/$(database)/documents/tenants/$(incoming().tenantId)) &&
-            get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.ownerUid == request.auth.uid &&
-            get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.status == 'active' &&
+            isActiveTenantStaff(incoming().tenantId) &&
             get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.slug == tenantSlug
           )
         );
@@ -722,9 +714,7 @@ service cloud.firestore {
             ])
           ) || (
             incoming().status == 'active' &&
-            exists(/databases/$(database)/documents/tenants/$(existing().tenantId)) &&
-            get(/databases/$(database)/documents/tenants/$(existing().tenantId)).data.ownerUid == request.auth.uid &&
-            get(/databases/$(database)/documents/tenants/$(existing().tenantId)).data.status == 'active' &&
+            isActiveTenantStaff(existing().tenantId) &&
             get(/databases/$(database)/documents/tenants/$(existing().tenantId)).data.slug == tenantSlug &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'villageName', 'spreadsheetTitle', 'activePeriode',
@@ -752,9 +742,7 @@ service cloud.firestore {
           incoming().chunkId == chunkId &&
           incoming().updatedAt == request.time && (
             isSeller() || (
-              exists(/databases/$(database)/documents/tenants/$(incoming().tenantId)) &&
-              get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.ownerUid == request.auth.uid &&
-              get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.status == 'active' &&
+              isActiveTenantStaff(incoming().tenantId) &&
               get(/databases/$(database)/documents/tenants/$(incoming().tenantId)).data.slug == tenantSlug
             )
           );
@@ -769,9 +757,7 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['chunkIndex', 'records', 'updatedAt']) && (
             isSeller() || (
-              exists(/databases/$(database)/documents/tenants/$(existing().tenantId)) &&
-              get(/databases/$(database)/documents/tenants/$(existing().tenantId)).data.ownerUid == request.auth.uid &&
-              get(/databases/$(database)/documents/tenants/$(existing().tenantId)).data.status == 'active' &&
+              isActiveTenantStaff(existing().tenantId) &&
               get(/databases/$(database)/documents/tenants/$(existing().tenantId)).data.slug == tenantSlug
             )
           );
@@ -781,9 +767,7 @@ service cloud.firestore {
           isValidId(chunkId) && (
             isSeller() || (
               exists(/databases/$(database)/documents/publicTenants/$(tenantSlug)) &&
-              exists(/databases/$(database)/documents/tenants/$(get(/databases/$(database)/documents/publicTenants/$(tenantSlug)).data.tenantId)) &&
-              get(/databases/$(database)/documents/tenants/$(get(/databases/$(database)/documents/publicTenants/$(tenantSlug)).data.tenantId)).data.ownerUid == request.auth.uid &&
-              get(/databases/$(database)/documents/tenants/$(get(/databases/$(database)/documents/publicTenants/$(tenantSlug)).data.tenantId)).data.status == 'active'
+              isActiveTenantStaff(get(/databases/$(database)/documents/publicTenants/$(tenantSlug)).data.tenantId)
             )
           );
       }

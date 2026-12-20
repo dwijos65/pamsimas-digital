@@ -326,11 +326,17 @@ export default function App() {
     }
   }, []);
 
-  // Load cash data whenever an admin or treasurer workspace becomes active
+  // Load cash data ONLY when an active Bendahara (treasurer) account is signed in
   useEffect(() => {
     if (userRole !== 'admin') return;
     if (activeTenant && activeTenant.status !== 'active') return;
-    if (staffRole === 'treasurer' && treasurerMember?.status !== 'active') return;
+    if (staffRole !== 'treasurer' || treasurerMember?.status !== 'active') {
+      setCashEntries([]);
+      setCashSettings(createDefaultCashSettings('local'));
+      setCashError(null);
+      setIsLoadingCash(false);
+      return;
+    }
     void refreshCashData(activeTenant?.tenantId || null);
   }, [userRole, activeTenant, staffRole, treasurerMember?.status, refreshCashData]);
 
@@ -390,7 +396,9 @@ export default function App() {
           setActiveTenant(tenant);
           setAdminEmail(tenant.ownerEmail || user.email || null);
           setUserRole('admin');
-          setActiveTab((prev) => (prev === 'customer' ? 'admin' : prev));
+          setActiveTab((prev) =>
+            prev === 'customer' || prev === 'treasurer' ? 'admin' : prev
+          );
 
           if (tenant.status === 'active') {
             setIsLoadingCloudWorkbook(true);
@@ -420,7 +428,7 @@ export default function App() {
           setTreasurerMember(membership);
           setAdminEmail(membership.email || user.email || null);
           setUserRole('admin');
-          setActiveTab('treasurer');
+          setActiveTab((prev) => (prev === 'customer' ? 'treasurer' : prev));
           if (membership.status === 'active') {
             const trTenant = await loadTenantAsTreasurer(membership.tenantId);
             setActiveTenant(trTenant);
@@ -447,14 +455,14 @@ export default function App() {
     return unsubscribe;
   }, []);
 
-  // Debounced auto-save to Firestore whenever active buyer tenant edits workbook
+  // Debounced auto-save to Firestore whenever active Admin or Bendahara edits workbook
   useEffect(() => {
     if (
       !activeTenant ||
       activeTenant.status !== 'active' ||
       isLoadingCloudWorkbook ||
       userRole !== 'admin' ||
-      staffRole !== 'owner'
+      (staffRole !== 'owner' && staffRole !== 'treasurer')
     ) {
       return;
     }
@@ -497,7 +505,7 @@ export default function App() {
     }, 1200);
 
     return () => window.clearTimeout(timer);
-  }, [workbook, activeTenant, isLoadingCloudWorkbook, userRole]);
+  }, [workbook, activeTenant, isLoadingCloudWorkbook, userRole, staffRole]);
 
   useEffect(() => {
     if (isRestoringSession || !firebaseAuthReady) return;
@@ -514,15 +522,15 @@ export default function App() {
     }
   }, [isRestoringSession, firebaseAuthReady, userRole, activeTab]);
 
-  // Prevent non-admins from staying on admin/field/treasurer, and restrict Treasurer strictly to Bendahara tab
+  // Prevent customers from accessing staff views, and strictly block Admin (owner) from Bendahara tab
   useEffect(() => {
     if (
       userRole === 'customer' &&
       (activeTab === 'admin' || activeTab === 'field' || activeTab === 'treasurer')
     ) {
       setActiveTab('customer');
-    } else if (userRole === 'admin' && staffRole === 'treasurer' && activeTab !== 'treasurer' && activeTab !== 'guide') {
-      setActiveTab('treasurer');
+    } else if (userRole === 'admin' && staffRole === 'owner' && activeTab === 'treasurer') {
+      setActiveTab('admin');
     }
   }, [userRole, staffRole, activeTab]);
 
@@ -832,6 +840,7 @@ export default function App() {
 
   const handleBillPaidAutoSync = useCallback(
     async (row: ComputedMeterRow, periodeName: string) => {
+      if (staffRole !== 'treasurer') return;
       try {
         const res = await syncPaidBillToCash({
           tenantId: activeTenant?.tenantId || null,
@@ -864,6 +873,7 @@ export default function App() {
 
   const handleBillUnpaidAutoVoid = useCallback(
     async (noMeter: string, periodeName: string) => {
+      if (staffRole !== 'treasurer') return;
       try {
         const voidedList = await voidBillInCash({
           tenantId: activeTenant?.tenantId || null,
@@ -1090,8 +1100,8 @@ export default function App() {
             </span>
           </a>
 
-          <nav className="flex items-center gap-2.5 sm:gap-6 text-[11px] sm:text-sm font-semibold text-slate-600 shrink-0">
-            {userRole === 'admin' && staffRole === 'owner' && (
+          <nav className="flex items-center gap-2 sm:gap-6 text-[11px] sm:text-sm font-semibold text-slate-600 shrink-0">
+            {userRole === 'admin' && (
               <>
                 <button
                   type="button"
@@ -1116,23 +1126,20 @@ export default function App() {
                   <span className="sm:hidden">Admin</span>
                   <span className="hidden sm:inline">Admin Excel</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('treasurer')}
-                  className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
-                    activeTab === 'treasurer'
-                      ? 'border-blue-700 text-blue-800'
-                      : 'border-transparent hover:text-slate-900'
-                  }`}
-                >
-                  <span>Bendahara</span>
-                </button>
+                {staffRole === 'treasurer' && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('treasurer')}
+                    className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                      activeTab === 'treasurer'
+                        ? 'border-emerald-700 text-emerald-800'
+                        : 'border-transparent hover:text-slate-900'
+                    }`}
+                  >
+                    <span>Bendahara</span>
+                  </button>
+                )}
               </>
-            )}
-            {userRole === 'admin' && staffRole === 'treasurer' && (
-              <span className="border-b-2 border-emerald-700 py-1 text-emerald-800 whitespace-nowrap">
-                Bendahara
-              </span>
             )}
           </nav>
 
@@ -1171,10 +1178,11 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => void handleLogout()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                  aria-label="Keluar dari akun Bendahara"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2 sm:px-3.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
                 >
-                  <LogOut className="h-3.5 w-3.5" />
-                  <span>Keluar</span>
+                  <LogOut className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Keluar</span>
                 </button>
               ) : null}
             </div>
@@ -1275,7 +1283,7 @@ export default function App() {
           />
         ) : (
           <>
-            {staffRole === 'owner' && activeTab === 'customer' && (
+            {activeTab === 'customer' && (
               <CustomerBillPage
                 liveRows={liveRows}
                 liveSheetTitle={liveTitle}
@@ -1299,43 +1307,55 @@ export default function App() {
               />
             )}
 
-            {staffRole === 'owner' && (
-              <div className={activeTab === 'admin' || activeTab === 'field' ? '' : 'hidden'}>
-                {isLoadingCloudWorkbook ? (
-                  <div className="mx-auto max-w-5xl px-4 py-12 text-center text-sm font-medium text-slate-500">
-                    Memuat buku meteran dari cloud...
-                  </div>
-                ) : (
-                  <AdminSpreadsheetPage
-                    adminEmail={adminEmail}
-                    tenant={activeTenant}
-                    cloudSyncState={cloudSyncState}
-                    cloudSyncError={cloudSyncError}
-                    isSellerMode={isSellerMode}
-                    onOpenSellerPanel={() => setShowSellerPanel(true)}
-                    workbook={workbook}
-                    viewMode={activeTab === 'field' ? 'field' : 'office'}
-                    onSwitchToOffice={() => setActiveTab('admin')}
-                    onCreateWorkbook={handleCreateWorkbook}
-                    onActivateSample={handleActivateSample}
-                    onImportRows={handleImportRows}
-                    onUpdateWorkbook={setWorkbook}
-                    onResetWorkbook={handleResetWorkbook}
-                    onGoToCustomer={() => setActiveTab('customer')}
-                    onSignOut={handleLogout}
-                    onAuthConfigUpdated={refreshAuthConfig}
-                    onBillPaid={(row, periode) => {
-                      void handleBillPaidAutoSync(row, periode);
-                    }}
-                    onBillUnpaid={(noMeter, periode) => {
-                      void handleBillUnpaidAutoVoid(noMeter, periode);
-                    }}
-                  />
-                )}
-              </div>
-            )}
+            <div className={activeTab === 'admin' || activeTab === 'field' ? '' : 'hidden'}>
+              {isLoadingCloudWorkbook ? (
+                <div className="mx-auto max-w-5xl px-4 py-12 text-center text-sm font-medium text-slate-500">
+                  Memuat buku meteran dari cloud...
+                </div>
+              ) : (
+                <AdminSpreadsheetPage
+                  adminEmail={adminEmail}
+                  tenant={activeTenant}
+                  cloudSyncState={cloudSyncState}
+                  cloudSyncError={cloudSyncError}
+                  isSellerMode={isSellerMode && staffRole === 'owner'}
+                  onOpenSellerPanel={
+                    staffRole === 'owner' ? () => setShowSellerPanel(true) : undefined
+                  }
+                  onOpenTreasurerAccounts={
+                    staffRole === 'owner' ? () => setShowTreasurerAccountsModal(true) : undefined
+                  }
+                  isTreasurerSession={staffRole === 'treasurer'}
+                  workbook={workbook}
+                  viewMode={activeTab === 'field' ? 'field' : 'office'}
+                  onSwitchToOffice={() => setActiveTab('admin')}
+                  onCreateWorkbook={handleCreateWorkbook}
+                  onActivateSample={handleActivateSample}
+                  onImportRows={handleImportRows}
+                  onUpdateWorkbook={setWorkbook}
+                  onResetWorkbook={handleResetWorkbook}
+                  onGoToCustomer={() => setActiveTab('customer')}
+                  onSignOut={handleLogout}
+                  onAuthConfigUpdated={refreshAuthConfig}
+                  onBillPaid={
+                    staffRole === 'treasurer'
+                      ? (row, periode) => {
+                          void handleBillPaidAutoSync(row, periode);
+                        }
+                      : undefined
+                  }
+                  onBillUnpaid={
+                    staffRole === 'treasurer'
+                      ? (noMeter, periode) => {
+                          void handleBillUnpaidAutoVoid(noMeter, periode);
+                        }
+                      : undefined
+                  }
+                />
+              )}
+            </div>
 
-            {activeTab === 'treasurer' && (
+            {staffRole === 'treasurer' && activeTab === 'treasurer' && (
               isLoadingCloudWorkbook ? (
                 <div className="mx-auto max-w-5xl px-4 py-12 text-center text-sm font-medium text-slate-500">
                   Memuat buku kas dan data tagihan dari cloud...
@@ -1352,13 +1372,10 @@ export default function App() {
                   actorName={cashActorName}
                   onSaveCashEntry={handleSaveCashEntry}
                   onVoidCashEntry={handleVoidCashEntry}
-                  onDeleteCashEntry={staffRole === 'owner' ? handleDeleteCashEntry : undefined}
+                  onDeleteCashEntry={handleDeleteCashEntry}
                   onSaveCashSettings={handleSaveCashSettings}
                   onSyncAllPaidBills={handleSyncAllPaidBills}
                   onMarkBillPaid={handleMarkBillPaidFromBendahara}
-                  onOpenTreasurerAccounts={
-                    staffRole === 'owner' ? () => setShowTreasurerAccountsModal(true) : undefined
-                  }
                   onRefreshCash={() => refreshCashData(activeTenant?.tenantId || null)}
                 />
               )

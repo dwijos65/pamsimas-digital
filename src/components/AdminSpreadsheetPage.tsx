@@ -28,6 +28,7 @@ import {
   Trash2,
   Upload,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import type {
@@ -131,6 +132,8 @@ interface AdminSpreadsheetPageProps {
   cloudSyncError?: string | null;
   isSellerMode?: boolean;
   onOpenSellerPanel?: () => void;
+  onOpenTreasurerAccounts?: () => void;
+  isTreasurerSession?: boolean;
   workbook: SandboxDataset | null;
   viewMode?: 'office' | 'field';
   onSwitchToOffice?: () => void;
@@ -153,6 +156,8 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   cloudSyncError = null,
   isSellerMode = false,
   onOpenSellerPanel,
+  onOpenTreasurerAccounts,
+  isTreasurerSession = false,
   workbook,
   viewMode = 'office',
   onSwitchToOffice,
@@ -1703,6 +1708,16 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {onOpenTreasurerAccounts && (
+              <button
+                type="button"
+                onClick={onOpenTreasurerAccounts}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <Users className="h-3.5 w-3.5" />
+                <span>Akun Bendahara</span>
+              </button>
+            )}
             {isSellerMode && onOpenSellerPanel && (
               <button
                 type="button"
@@ -2081,45 +2096,87 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
             </div>
 
             {/* Baris 4: Navigasi & Akun */}
-            <div className="grid grid-cols-3 gap-1.5">
-              <button
-                type="button"
-                onClick={onGoToCustomer}
-                className="inline-flex h-9 items-center justify-center gap-1 sm:gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2 sm:px-3 text-[11px] sm:text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
-              >
-                <Search className="h-3.5 w-3.5 shrink-0" />
-                <span>Cek Tagihan</span>
-              </button>
-
-              {isSellerMode && onOpenSellerPanel ? (
+            {onOpenTreasurerAccounts ? (
+              <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
-                  onClick={onOpenSellerPanel}
-                  className="inline-flex h-9 items-center justify-center gap-1 sm:gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2 sm:px-3 text-[11px] sm:text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
+                  onClick={onOpenTreasurerAccounts}
+                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] sm:text-xs font-bold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
                 >
-                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                  <span>Panel Penjual</span>
+                  <Users className="h-3.5 w-3.5 shrink-0" />
+                  <span>Akun Bendahara</span>
                 </button>
-              ) : (
+
+                {isSellerMode && onOpenSellerPanel ? (
+                  <button
+                    type="button"
+                    onClick={onOpenSellerPanel}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-[11px] sm:text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                    <span>Panel Penjual</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowAdminAccessModal(true)}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] sm:text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                    <span>Akses Admin</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
-                  onClick={() => setShowAdminAccessModal(true)}
-                  className="inline-flex h-9 items-center justify-center gap-1 sm:gap-1.5 rounded-lg border border-slate-300 bg-white px-2 sm:px-3 text-[11px] sm:text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  onClick={onGoToCustomer}
+                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-[11px] sm:text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
                 >
-                  <KeyRound className="h-3.5 w-3.5 shrink-0" />
-                  <span>Akses Admin</span>
+                  <Search className="h-3.5 w-3.5 shrink-0" />
+                  <span>Cek Tagihan</span>
                 </button>
-              )}
 
-              <button
-                type="button"
-                onClick={onSignOut}
-                className="inline-flex h-9 items-center justify-center gap-1 sm:gap-1.5 rounded-lg border border-slate-300 bg-white px-2 sm:px-3 text-[11px] sm:text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-              >
-                <LogOut className="h-3.5 w-3.5 shrink-0" />
-                <span>Keluar</span>
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] sm:text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                >
+                  <LogOut className="h-3.5 w-3.5 shrink-0" />
+                  <span>Keluar</span>
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={onGoToCustomer}
+                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-[11px] sm:text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
+                >
+                  <Search className="h-3.5 w-3.5 shrink-0" />
+                  <span>Cek Tagihan</span>
+                </button>
+
+                {!isTreasurerSession ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowAdminAccessModal(true)}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] sm:text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                    <span>Akses Admin</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onSignOut}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] sm:text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    <LogOut className="h-3.5 w-3.5 shrink-0" />
+                    <span>Keluar</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>
