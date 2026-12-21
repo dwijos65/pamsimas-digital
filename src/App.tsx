@@ -1173,7 +1173,7 @@ export default function App() {
     <div className="min-h-screen flex flex-col bg-[#f4f6fa] text-slate-900">
       {/* Clean Top Bar */}
       <header className="no-print ft-header sticky top-0 z-40">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-2 sm:gap-8 px-3 py-2.5 sm:px-6 sm:py-3">
+        <div className="mx-auto flex max-w-[1440px] flex-col gap-2 px-3 py-2.5 sm:px-6 sm:py-3">
           <a
             href="#cek-tagihan"
             onClick={(e) => {
@@ -1184,7 +1184,7 @@ export default function App() {
                 setActiveTab('customer');
               }
             }}
-            className="flex items-center gap-2 sm:gap-2.5 text-sm sm:text-base font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            className="flex w-fit items-center gap-2 sm:gap-2.5 text-sm sm:text-base font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
             <img
               src="/assets/aistudio/IMG-20261217-WA6330_687e64de.jpg"
@@ -1192,106 +1192,114 @@ export default function App() {
               className="h-7 w-7 sm:h-8 sm:w-8 shrink-0 rounded-xl object-cover object-top ring-1 ring-slate-200/80"
             />
             <span>
-              PAMSIMAS<span className="hidden min-[430px]:inline text-blue-700"> Digital</span>
+              PAMSIMAS<span className="text-blue-700"> Digital</span>
             </span>
           </a>
 
-          <nav className="flex items-center gap-2.5 sm:gap-6 text-[11px] sm:text-sm font-semibold text-slate-500 shrink-0">
-            {userRole === 'admin' && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('field')}
-                  className={`border-b-2 py-1.5 transition-colors whitespace-nowrap shrink-0 ${
-                    activeTab === 'field'
-                      ? 'border-blue-700 text-blue-700 font-bold'
-                      : 'border-transparent hover:text-slate-900'
-                  }`}
-                >
-                  <span>Catat Meter</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('admin')}
-                  className={`border-b-2 py-1.5 transition-colors whitespace-nowrap shrink-0 ${
-                    activeTab === 'admin'
-                      ? 'border-blue-700 text-blue-700 font-bold'
-                      : 'border-transparent hover:text-slate-900'
-                  }`}
-                >
-                  <span className="sm:hidden">Admin</span>
-                  <span className="hidden sm:inline">Admin Excel</span>
-                </button>
-                {staffRole === 'treasurer' && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('treasurer')}
-                    className={`border-b-2 py-1.5 transition-colors whitespace-nowrap shrink-0 ${
-                      activeTab === 'treasurer'
-                        ? 'border-emerald-700 text-emerald-700 font-bold'
-                        : 'border-transparent hover:text-slate-900'
-                    }`}
-                  >
-                    <span>Bendahara</span>
-                  </button>
-                )}
-              </>
-            )}
-          </nav>
-
-          {(userRole === 'guest' ||
+          {(userRole === 'admin' ||
+            userRole === 'guest' ||
             userRole === 'customer' ||
             staffRole === 'treasurer' ||
             isSellerMode) && (
-            <div className="flex items-center gap-2 shrink-0">
-              {isSellerSandboxSession && (
-                <button
-                  type="button"
-                  onClick={() => setShowSellerPanel(true)}
-                  aria-label="Kembali ke Panel Penjual"
-                  className="ft-btn-press inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-bold text-blue-800 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                  <span className="hidden sm:inline">Panel Penjual</span>
-                  <span className="sm:hidden">Panel</span>
-                </button>
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 border-t border-slate-100 pt-1.5">
+              <nav className="flex items-center gap-2.5 sm:gap-6 text-[11px] sm:text-sm font-semibold text-slate-500 shrink-0">
+                {userRole === 'admin' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('field')}
+                      className={`border-b-2 py-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                        activeTab === 'field'
+                          ? 'border-blue-700 text-blue-700 font-bold'
+                          : 'border-transparent hover:text-slate-900'
+                      }`}
+                    >
+                      <span>Catat Meter</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('admin')}
+                      className={`border-b-2 py-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                        activeTab === 'admin'
+                          ? 'border-blue-700 text-blue-700 font-bold'
+                          : 'border-transparent hover:text-slate-900'
+                      }`}
+                    >
+                      <span className="sm:hidden">Admin</span>
+                      <span className="hidden sm:inline">Admin Excel</span>
+                    </button>
+                    {staffRole === 'treasurer' && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('treasurer')}
+                        className={`border-b-2 py-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                          activeTab === 'treasurer'
+                            ? 'border-emerald-700 text-emerald-700 font-bold'
+                            : 'border-transparent hover:text-slate-900'
+                        }`}
+                      >
+                        <span>Bendahara</span>
+                      </button>
+                    )}
+                  </>
+                )}
+              </nav>
+
+              {(userRole === 'guest' ||
+                userRole === 'customer' ||
+                staffRole === 'treasurer' ||
+                isSellerMode) && (
+                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                  {isSellerSandboxSession && (
+                    <button
+                      type="button"
+                      onClick={() => setShowSellerPanel(true)}
+                      aria-label="Kembali ke Panel Penjual"
+                      className="ft-btn-press inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-bold text-blue-800 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                      <span className="hidden sm:inline">Panel Penjual</span>
+                      <span className="sm:hidden">Panel</span>
+                    </button>
+                  )}
+                  {isSellerMode && userRole === 'admin' && staffRole === 'owner' && (
+                    <button
+                      type="button"
+                      onClick={() => setShowSellerPanel(true)}
+                      className="hidden sm:inline-flex items-center rounded px-1.5 py-1 text-[11px] font-normal text-slate-400 hover:text-slate-600 transition-colors whitespace-nowrap"
+                    >
+                      by : dwijos
+                    </button>
+                  )}
+                  {userRole === 'guest' ? (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('customer')}
+                      className="ft-btn-press rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+                    >
+                      Kembali Masuk
+                    </button>
+                  ) : userRole === 'customer' ? (
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="ft-btn-press rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    >
+                      Keluar Pelanggan
+                    </button>
+                  ) : staffRole === 'treasurer' ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleLogout()}
+                      aria-label="Keluar dari akun Bendahara"
+                      className="ft-btn-press inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    >
+                      <LogOut className="h-3.5 w-3.5 shrink-0" />
+                      <span className="hidden sm:inline">Keluar</span>
+                    </button>
+                  ) : null}
+                </div>
               )}
-              {isSellerMode && userRole === 'admin' && staffRole === 'owner' && (
-                <button
-                  type="button"
-                  onClick={() => setShowSellerPanel(true)}
-                  className="hidden sm:inline-flex items-center rounded px-1.5 py-1 text-[11px] font-normal text-slate-400 hover:text-slate-600 transition-colors whitespace-nowrap"
-                >
-                  by : dwijos
-                </button>
-              )}
-              {userRole === 'guest' ? (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('customer')}
-                  className="ft-btn-press rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
-                >
-                  Kembali Masuk
-                </button>
-              ) : userRole === 'customer' ? (
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className="ft-btn-press rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                >
-                  Keluar Pelanggan
-                </button>
-              ) : staffRole === 'treasurer' ? (
-                <button
-                  type="button"
-                  onClick={() => void handleLogout()}
-                  aria-label="Keluar dari akun Bendahara"
-                  className="ft-btn-press inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                >
-                  <LogOut className="h-3.5 w-3.5 shrink-0" />
-                  <span className="hidden sm:inline">Keluar</span>
-                </button>
-              ) : null}
             </div>
           )}
         </div>
