@@ -5,10 +5,15 @@ import {
   CheckCircle2,
   ChevronDown,
   Copy,
+  Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   Globe,
   KeyRound,
+  Lock,
   LogOut,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -17,11 +22,13 @@ import {
   ShieldOff,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import {
   FIREBASE_PROJECT_ID,
   getCurrentAppHostname,
   getFirebaseConsoleLinks,
+  getShareableBaseUrl,
   TARGET_SELLER_EMAIL,
   TARGET_VERCEL_DOMAIN,
 } from '../services/authErrorHelper';
@@ -29,19 +36,30 @@ import type { User as FirebaseUser } from 'firebase/auth';
 import {
   checkIsCurrentUserSeller,
   CODE_KEY_MAX,
+  deleteTenantPermanently,
+  exportTenantData,
   fetchSellerDashboardData,
   generateActivationCode,
+  getSellerPasscodeUnlockedUid,
   issueActivationCode,
+  loadSellerPasscodeState,
   normalizeActivationCode,
   removeUnusedActivationCode,
   SELLER_NOTE_MAX,
+  SELLER_PASSCODE_MAX_ATTEMPTS,
+  SELLER_PASSCODE_MIN,
   setBuyerAccessStatus,
+  setSellerPasscodeUnlockedUid,
+  setupSellerPasscode,
   signInSellerWithGoogle,
   signOutFirebaseUser,
   slugifyVillageName,
+  updateTenantDisplayLabel,
+  verifySellerPasscode,
   VILLAGE_NAME_MAX,
   type ActivationCodeDoc,
   type SellerDashboardBundle,
+  type TenantExportResult,
   type TenantProfile,
 } from '../services/tenantCloud';
 import { ConfirmModal } from './ConfirmModal';
@@ -50,6 +68,7 @@ type SellerFilterTab = 'all' | 'active' | 'unused' | 'disabled';
 
 interface SellerPanelPageProps {
   firebaseUser: FirebaseUser | null;
+  hideExitButton?: boolean;
   onExitPanel: () => void;
 }
 
@@ -62,8 +81,38 @@ interface ConfirmActionState {
   action: () => Promise<void>;
 }
 
+interface DeleteTenantTarget {
+  codeDoc: ActivationCodeDoc;
+  tenant: TenantProfile;
+}
+
+interface EditLabelTarget {
+  codeDoc: ActivationCodeDoc;
+  tenant: TenantProfile;
+}
+
+function formatCountdown(ms: number): string {
+  const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
+function triggerFileDownload(content: BlobPart, filename: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
   firebaseUser,
+  hideExitButton = false,
   onExitPanel,
 }) => {
   const [isSeller, setIsSeller] = useState(false);
@@ -71,9 +120,23 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
+  // Seller Passcode Gate state
+  const [passcodeLoading, setPasscodeLoading] = useState(false);
+  const [passcodeConfigured, setPasscodeConfigured] = useState(false);
+  const [passcodeVerified, setPasscodeVerified] = useState(false);
+  const [passcodeInput, setPasscodeInput] = useState('');
+  const [passcodeConfirmInput, setPasscodeConfirmInput] = useState('');
+  const [showPasscode, setShowPasscode] = useState(false);
+  const [passcodeSubmitting, setPasscodeSubmitting] = useState(false);
+  const [passcodeError, setPasscodeError] = useState<string | null>(null);
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [lockedUntilMs, setLockedUntilMs] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
   const [bundle, setBundle] = useState<SellerDashboardBundle | null>(null);
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
+  const [actionWarning, setActionWarning] = useState<string | null>(null);
 
   // Form state for creating a new activation code
   const [villageName, setVillageName] = useState('');
@@ -94,6 +157,39 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
   const [confirmAction, setConfirmAction] = useState<ConfirmActionState | null>(null);
   const [isMutating, setIsMutating] = useState(false);
   const [showDomainGuide, setShowDomainGuide] = useState(false);
+
+  // Edit label modal state
+  const [editLabelTarget, setEditLabelTarget] = useState<EditLabelTarget | null>(null);
+  const [editLabelValue, setEditLabelValue] = useState('');
+  const [editLabelError, setEditLabelError] = useState<string | null>(null);
+  const [isSavingLabel, setIsSavingLabel] = useState(false);
+
+  // Delete tenant confirmation & export modal state
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTenantTarget | null>(null);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [isDeletingTenant, setIsDeletingTenant] = useState(false);
+  const [exportCache, setExportCache] = useState<TenantExportResult | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
+  const [hasExportedBackup, setHasExportedBackup] = useState(false);
+
+  const lockRemainingMs = lockedUntilMs > nowMs ? lockedUntilMs - nowMs : 0;
+
+  useEffect(() => {
+    if (lockedUntilMs <= Date.now()) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      const current = Date.now();
+      setNowMs(current);
+      if (current >= lockedUntilMs) {
+        setLockedUntilMs(0);
+        setFailedAttempts(0);
+        setPasscodeError(null);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [lockedUntilMs]);
 
   const formatSellerError = (err: unknown, fallback: string): string => {
     const raw = err instanceof Error ? err.message : fallback;
@@ -129,14 +225,48 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
   useEffect(() => {
     let cancelled = false;
     setCheckingSeller(true);
+    setPasscodeError(null);
     checkIsCurrentUserSeller(firebaseUser)
-      .then((ok) => {
+      .then(async (ok) => {
         if (cancelled) return;
         setIsSeller(ok);
-        if (ok) {
-          void loadDashboard();
-        } else {
+        if (!ok || !firebaseUser) {
+          setPasscodeVerified(false);
+          setPasscodeConfigured(false);
           setBundle(null);
+          return;
+        }
+
+        setPasscodeLoading(true);
+        try {
+          const secState = await loadSellerPasscodeState();
+          if (cancelled) return;
+          setPasscodeConfigured(secState.configured);
+          setFailedAttempts(secState.failedAttempts);
+          setLockedUntilMs(secState.lockedUntilMs);
+          setNowMs(Date.now());
+
+          const unlockedUid = getSellerPasscodeUnlockedUid();
+          const alreadyUnlocked =
+            secState.configured &&
+            secState.lockedUntilMs <= Date.now() &&
+            unlockedUid === firebaseUser.uid;
+
+          setPasscodeVerified(alreadyUnlocked);
+          if (alreadyUnlocked) {
+            void loadDashboard();
+          } else {
+            setBundle(null);
+          }
+        } catch (err) {
+          if (cancelled) return;
+          setPasscodeError(
+            formatSellerError(err, 'Gagal memeriksa status Passcode Penjual.')
+          );
+          setPasscodeVerified(false);
+          setBundle(null);
+        } finally {
+          if (!cancelled) setPasscodeLoading(false);
         }
       })
       .finally(() => {
@@ -161,10 +291,83 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
     }
   };
 
+  const handlePasscodeSetupSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasscodeError(null);
+    const nextPass = passcodeInput.trim();
+    const confirmPass = passcodeConfirmInput.trim();
+    if (nextPass.length < SELLER_PASSCODE_MIN) {
+      setPasscodeError(`Passcode Penjual minimal ${SELLER_PASSCODE_MIN} karakter.`);
+      return;
+    }
+    if (nextPass !== confirmPass) {
+      setPasscodeError('Konfirmasi passcode tidak sama.');
+      return;
+    }
+
+    setPasscodeSubmitting(true);
+    try {
+      await setupSellerPasscode(nextPass);
+      setPasscodeConfigured(true);
+      setPasscodeVerified(true);
+      setPasscodeInput('');
+      setPasscodeConfirmInput('');
+      setFailedAttempts(0);
+      setLockedUntilMs(0);
+      void loadDashboard();
+    } catch (err) {
+      setPasscodeError(
+        formatSellerError(err, 'Gagal menyimpan Passcode Penjual.')
+      );
+    } finally {
+      setPasscodeSubmitting(false);
+    }
+  };
+
+  const handlePasscodeVerifySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (lockRemainingMs > 0) return;
+    setPasscodeError(null);
+    if (!passcodeInput.trim()) {
+      setPasscodeError('Masukkan Passcode Penjual terlebih dahulu.');
+      return;
+    }
+
+    setPasscodeSubmitting(true);
+    try {
+      const result = await verifySellerPasscode(passcodeInput);
+      setFailedAttempts(result.failedAttempts);
+      setLockedUntilMs(result.lockedUntilMs);
+      setNowMs(Date.now());
+
+      if (result.ok) {
+        setPasscodeVerified(true);
+        setPasscodeInput('');
+        setPasscodeError(null);
+        void loadDashboard();
+      } else {
+        setPasscodeInput('');
+        setPasscodeError(result.message || 'Passcode Penjual salah.');
+      }
+    } catch (err) {
+      setPasscodeError(
+        formatSellerError(err, 'Gagal memverifikasi Passcode Penjual.')
+      );
+    } finally {
+      setPasscodeSubmitting(false);
+    }
+  };
+
   const handleSellerSignOut = async () => {
+    setSellerPasscodeUnlockedUid(null);
     await signOutFirebaseUser();
     setBundle(null);
     setIsSeller(false);
+    setPasscodeVerified(false);
+    setPasscodeInput('');
+    setPasscodeConfirmInput('');
+    setPasscodeError(null);
+    setActionWarning(null);
     onExitPanel();
   };
 
@@ -181,17 +384,22 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
   };
 
   const buildWhatsappTemplate = (code: string, boundVillageName: string) => {
-    const appUrl = window.location.origin;
+    const baseUrl = getShareableBaseUrl();
+    const activationUrl = `${baseUrl}?aktivasi=${encodeURIComponent(code)}`;
+    const staffLoginUrl = `${baseUrl}?login=staff`;
     return [
       `Halo Pengurus *${boundVillageName}*,`,
       '',
-      `Berikut kode aktivasi sekali pakai untuk ruang kerja *PAMSIMAS Digital* Anda:`,
+      `Berikut tautan aktivasi sekali pakai untuk ruang kerja *PAMSIMAS Digital* Anda:`,
+      `Link Aktivasi Pembeli: ${activationUrl}`,
       `Kode Aktivasi: *${code}*`,
       '',
-      `Cara mengaktifkan (tanpa wajib login Google):`,
-      `1. Buka ${appUrl}`,
-      `2. Pada bagian Admin, pilih tab *Aktivasi Pembeli*`,
-      `3. Masukkan kode *${code}*, lalu buat Email & Passcode Admin Anda sendiri.`,
+      `Cara mengaktifkan:`,
+      `1. Klik link aktivasi di atas`,
+      `2. Buat *Email & Passcode Admin* Anda sendiri`,
+      '',
+      `Setelah aktif, simpan link masuk harian Admin & Bendahara berikut:`,
+      `${staffLoginUrl}`,
       '',
       `Terima kasih.`,
     ].join('\n');
@@ -294,20 +502,21 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
     tenant: TenantProfile | null,
     nextStatus: 'active' | 'disabled'
   ) => {
+    setActionWarning(null);
     const disabling = nextStatus === 'disabled';
     setConfirmAction({
       title: disabling
-        ? `Nonaktifkan Akses ${codeDoc.boundVillageName}?`
-        : `Aktifkan Kembali ${codeDoc.boundVillageName}?`,
+        ? `Nonaktifkan Akses ${tenant?.name || codeDoc.boundVillageName}?`
+        : `Aktifkan ${tenant?.name || codeDoc.boundVillageName}?`,
       description: disabling
         ? 'Pembeli tidak akan bisa mengubah data meteran dan portal cek tagihan warga untuk desa ini akan ditutup sementara sampai Anda mengaktifkannya kembali.'
         : 'Akses ruang kerja pembeli dan layanan cek tagihan warga untuk desa ini akan dibuka kembali.',
       details: [
         `Kode: ${codeDoc.code}`,
-        `Wilayah: ${codeDoc.boundVillageName}`,
+        `Wilayah: ${tenant?.name || codeDoc.boundVillageName}`,
         ...(tenant ? [`Email Admin: ${tenant.ownerEmail}`] : []),
       ],
-      confirmLabel: disabling ? 'Ya, Nonaktifkan' : 'Ya, Aktifkan Kembali',
+      confirmLabel: disabling ? 'Ya, Nonaktifkan' : 'Ya, Aktifkan',
       variant: disabling ? 'danger' : 'primary',
       action: async () => {
         await setBuyerAccessStatus({
@@ -321,6 +530,7 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
   };
 
   const requestDeleteUnused = (codeDoc: ActivationCodeDoc) => {
+    setActionWarning(null);
     setConfirmAction({
       title: `Hapus Kode ${codeDoc.code}?`,
       description:
@@ -333,6 +543,135 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
         await loadDashboard();
       },
     });
+  };
+
+  const openEditLabelModal = (codeDoc: ActivationCodeDoc, tenant: TenantProfile) => {
+    setActionWarning(null);
+    setEditLabelTarget({ codeDoc, tenant });
+    setEditLabelValue(tenant.name || codeDoc.boundVillageName);
+    setEditLabelError(null);
+  };
+
+  const handleSaveLabel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editLabelTarget) return;
+    setEditLabelError(null);
+    const trimmed = editLabelValue.trim();
+    if (trimmed.length < 2) {
+      setEditLabelError('Label tenant minimal 2 karakter.');
+      return;
+    }
+
+    setIsSavingLabel(true);
+    try {
+      await updateTenantDisplayLabel(editLabelTarget.tenant, trimmed);
+      setEditLabelTarget(null);
+      await loadDashboard();
+    } catch (err) {
+      setEditLabelError(
+        formatSellerError(err, 'Gagal memperbarui label tenant.')
+      );
+    } finally {
+      setIsSavingLabel(false);
+    }
+  };
+
+  const handleRequestDeleteTenant = (
+    codeDoc: ActivationCodeDoc,
+    tenant: TenantProfile,
+    effectiveState: 'active' | 'unused' | 'disabled'
+  ) => {
+    if (effectiveState !== 'disabled') {
+      setActionWarning('Nonaktifkan dulu sebelum menghapus.');
+      return;
+    }
+    setActionWarning(null);
+    setDeleteTarget({ codeDoc, tenant });
+    setDeleteConfirmText('');
+    setDeleteError(null);
+    setExportCache(null);
+    setExportNotice(null);
+    setHasExportedBackup(false);
+  };
+
+  const handleExportTenant = async (format: 'excel' | 'json') => {
+    if (!deleteTarget) return;
+    setDeleteError(null);
+    setExportNotice(null);
+    setIsExporting(true);
+    try {
+      const exported =
+        exportCache ||
+        (await exportTenantData({
+          codeDoc: deleteTarget.codeDoc,
+          tenant: deleteTarget.tenant,
+        }));
+      if (!exportCache) {
+        setExportCache(exported);
+      }
+      if (format === 'excel') {
+        triggerFileDownload(
+          exported.excelBytes,
+          `${exported.filenameBase}.xlsx`,
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        );
+      } else {
+        triggerFileDownload(
+          exported.jsonContent,
+          `${exported.filenameBase}.json`,
+          'application/json;charset=utf-8;'
+        );
+      }
+      setHasExportedBackup(true);
+      const label = format === 'excel' ? 'Excel' : 'JSON';
+      const detailParts = [
+        `${exported.periodCount} periode`,
+        `${exported.totalRows} data meter`,
+        `${exported.cashEntryCount} transaksi kas`,
+        `${exported.memberCount} akun / ${exported.inviteCount} undangan bendahara`,
+        `${exported.hasSellerNote ? '1' : '0'} catatan penjual`,
+      ];
+      setExportNotice(`Berhasil ekspor ${label} (${detailParts.join(', ')}).`);
+    } catch (err) {
+      const label = format === 'excel' ? 'Excel' : 'JSON';
+      setDeleteError(
+        formatSellerError(err, `Gagal mengekspor data tenant ke ${label}.`)
+      );
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleExecuteDeleteTenant = async () => {
+    if (!deleteTarget) return;
+    if (!hasExportedBackup) {
+      setDeleteError('Unduh minimal satu backup (Excel atau JSON) terlebih dahulu sebelum menghapus.');
+      return;
+    }
+    const targetName = deleteTarget.tenant.name || deleteTarget.codeDoc.boundVillageName;
+    if (deleteConfirmText !== targetName) {
+      setDeleteError(`Ketik persis "${targetName}" untuk mengaktifkan tombol hapus permanen.`);
+      return;
+    }
+    setDeleteError(null);
+    setIsDeletingTenant(true);
+    try {
+      await deleteTenantPermanently({
+        code: deleteTarget.codeDoc.code,
+        tenant: deleteTarget.tenant,
+      });
+      setDeleteTarget(null);
+      setDeleteConfirmText('');
+      setExportCache(null);
+      setHasExportedBackup(false);
+      await loadDashboard();
+    } catch (err) {
+      setDeleteError(
+        formatSellerError(err, 'Gagal menghapus tenant secara permanen.')
+      );
+    } finally {
+      setIsDeletingTenant(false);
+    }
   };
 
   const handleConfirmExecute = async () => {
@@ -354,7 +693,7 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
   // Gate View: Seller Sign-In Required
   if (checkingSeller) {
     return (
-      <div className="flex min-h-[100dvh] items-center justify-center bg-slate-50 text-sm font-medium text-slate-500">
+      <div className="flex min-h-[100dvh] items-center justify-center bg-[#f4f6fa] text-sm font-medium text-slate-500">
         Memeriksa izin Panel Penjual...
       </div>
     );
@@ -362,13 +701,13 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
 
   if (!isSeller) {
     return (
-      <div className="flex min-h-[100dvh] items-center justify-center bg-slate-100 px-4 py-8">
-        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
-          <div className="flex items-center gap-3">
+      <div className="flex min-h-[100dvh] items-center justify-center bg-[#f4f6fa] px-4 py-8">
+        <div className="ft-card w-full max-w-md p-6 sm:p-7">
+          <div className="flex items-center gap-3.5">
             <img
               src="/assets/aistudio/IMG-20261217-WA6330_687e64de.jpg"
               alt="Ikon PAMSIMAS Digital"
-              className="h-11 w-11 shrink-0 rounded-xl object-cover object-top"
+              className="h-11 w-11 shrink-0 rounded-xl object-cover object-top ring-1 ring-slate-200/80 shadow-2xs"
             />
             <div>
               <h1 className="text-lg font-extrabold text-slate-900">
@@ -415,20 +754,185 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
               </span>
             </button>
 
-            <button
-              type="button"
-              onClick={onExitPanel}
-              className="inline-flex h-10 w-full items-center justify-center rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              Kembali ke Halaman Masuk
-            </button>
+            {!hideExitButton && (
+              <button
+                type="button"
+                onClick={onExitPanel}
+                className="inline-flex h-10 w-full items-center justify-center rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Kembali ke Halaman Masuk
+              </button>
+            )}
           </div>
         </div>
       </div>
     );
   }
 
-  const previewSlug = villageName.trim() ? slugifyVillageName(villageName) : 'nama-desa';
+  // Gate View 2: Seller Passcode Required After Google Sign-In
+  if (passcodeLoading) {
+    return (
+      <div className="flex min-h-[100dvh] items-center justify-center bg-[#f4f6fa] text-sm font-medium text-slate-500">
+        Memeriksa Passcode Penjual...
+      </div>
+    );
+  }
+
+  if (!passcodeVerified) {
+    const isLocked = lockRemainingMs > 0;
+    const isFirstTimeSetup = !passcodeConfigured;
+
+    return (
+      <div className="flex min-h-[100dvh] items-center justify-center bg-[#f4f6fa] px-4 py-8">
+        <div className="ft-card w-full max-w-md p-6 sm:p-7">
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-200/80">
+              <Lock className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-lg font-extrabold text-slate-900">
+                {isFirstTimeSetup
+                  ? 'Buat Passcode Penjual Pertama Kali'
+                  : 'Masukkan Passcode Penjual'}
+              </h1>
+              <p className="truncate text-xs text-slate-500">
+                {firebaseUser?.email}
+              </p>
+            </div>
+          </div>
+
+          <p className="mt-4 text-sm leading-relaxed text-slate-600">
+            {isFirstTimeSetup
+              ? `Akun Google pemilik terverifikasi. Buat Passcode Penjual (minimal ${SELLER_PASSCODE_MIN} karakter) untuk mengamankan Panel Penjual.`
+              : 'Akun Google pemilik terverifikasi. Masukkan Passcode Penjual untuk membuka panel.'}
+          </p>
+
+          {isLocked && (
+            <div
+              role="alert"
+              className="mt-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-800"
+            >
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                Passcode salah {SELLER_PASSCODE_MAX_ATTEMPTS} kali. Panel dikunci sementara. Sisa waktu kunci:{' '}
+                <span className="font-mono-num font-extrabold">
+                  {formatCountdown(lockRemainingMs)}
+                </span>
+              </span>
+            </div>
+          )}
+
+          {!isLocked && passcodeError && (
+            <div
+              role="alert"
+              className="mt-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{passcodeError}</span>
+            </div>
+          )}
+
+          <form
+            onSubmit={
+              isFirstTimeSetup ? handlePasscodeSetupSubmit : handlePasscodeVerifySubmit
+            }
+            className="mt-5 space-y-3"
+          >
+            <div>
+              <label
+                htmlFor="seller-passcode-input"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                {isFirstTimeSetup ? 'Passcode Penjual Baru' : 'Passcode Penjual'}
+              </label>
+              <div className="relative mt-1.5">
+                <input
+                  id="seller-passcode-input"
+                  type={showPasscode ? 'text' : 'password'}
+                  value={passcodeInput}
+                  onChange={(e) => setPasscodeInput(e.target.value)}
+                  disabled={isLocked || passcodeSubmitting}
+                  placeholder={
+                    isFirstTimeSetup
+                      ? `Minimal ${SELLER_PASSCODE_MIN} karakter`
+                      : 'Masukkan passcode penjual'
+                  }
+                  autoComplete={isFirstTimeSetup ? 'new-password' : 'current-password'}
+                  className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 pl-3.5 pr-11 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none disabled:opacity-60"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPasscode((prev) => !prev)}
+                  aria-label={showPasscode ? 'Sembunyikan passcode' : 'Tampilkan passcode'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-500 hover:bg-slate-200/70"
+                >
+                  {showPasscode ? (
+                    <EyeOff className="h-4 w-4" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {isFirstTimeSetup && (
+              <div>
+                <label
+                  htmlFor="seller-passcode-confirm"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Konfirmasi Passcode Penjual
+                </label>
+                <input
+                  id="seller-passcode-confirm"
+                  type={showPasscode ? 'text' : 'password'}
+                  value={passcodeConfirmInput}
+                  onChange={(e) => setPasscodeConfirmInput(e.target.value)}
+                  disabled={passcodeSubmitting}
+                  placeholder="Ketik ulang passcode baru"
+                  autoComplete="new-password"
+                  className="mt-1.5 h-11 w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none disabled:opacity-60"
+                />
+              </div>
+            )}
+
+            {!isFirstTimeSetup && !isLocked && failedAttempts > 0 && (
+              <p className="text-[11px] font-medium text-amber-700">
+                Percobaan gagal: {failedAttempts}/{SELLER_PASSCODE_MAX_ATTEMPTS}. Jika salah {SELLER_PASSCODE_MAX_ATTEMPTS} kali, dikunci sementara 10 menit.
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={isLocked || passcodeSubmitting}
+              className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-60"
+            >
+              <ShieldCheck className="h-4 w-4" />
+              <span>
+                {passcodeSubmitting
+                  ? 'Memeriksa...'
+                  : isFirstTimeSetup
+                  ? 'Simpan & Buka Panel Penjual'
+                  : 'Buka Panel Penjual'}
+              </span>
+            </button>
+          </form>
+
+          <button
+            type="button"
+            onClick={handleSellerSignOut}
+            className="mt-3 inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span>Keluar dari Panel Penjual</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const shareableBaseUrl = getShareableBaseUrl();
+  const sharedStaffLoginUrl = `${shareableBaseUrl}?login=staff`;
   const currentHostname = getCurrentAppHostname();
   const domainToCopy =
     currentHostname && !currentHostname.includes('ais-dev') && !currentHostname.includes('ais-pre')
@@ -437,18 +941,18 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
   const consoleLinks = getFirebaseConsoleLinks(FIREBASE_PROJECT_ID);
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="min-h-screen bg-[#f4f6fa] text-slate-900">
       {/* Clean Sticky Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
+      <header className="ft-header sticky top-0 z-30">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:flex-nowrap sm:px-6">
           <div className="flex items-center gap-3 min-w-0">
             <img
               src="/assets/aistudio/IMG-20261217-WA6330_687e64de.jpg"
               alt="Ikon PAMSIMAS Digital"
-              className="h-9 w-9 shrink-0 rounded-xl object-cover object-top"
+              className="h-9 w-9 shrink-0 rounded-xl object-cover object-top ring-1 ring-slate-200/80"
             />
             <div className="min-w-0">
-              <h1 className="text-base font-extrabold text-slate-900 truncate sm:text-lg">
+              <h1 className="text-base font-extrabold tracking-tight text-slate-900 truncate sm:text-lg">
                 Panel Penjual · PAMSIMAS Digital
               </h1>
               <p className="text-xs text-slate-500 truncate">
@@ -457,12 +961,13 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => void loadDashboard()}
               disabled={isLoadingData}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              aria-label="Muat Ulang"
+              className="ft-btn-press inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${isLoadingData ? 'animate-spin' : ''}`}
@@ -470,21 +975,23 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
               <span className="hidden sm:inline">Muat Ulang</span>
             </button>
 
-            <button
-              type="button"
-              onClick={onExitPanel}
-              className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              Portal Utama
-            </button>
+            {!hideExitButton && (
+              <button
+                type="button"
+                onClick={onExitPanel}
+                className="ft-btn-press inline-flex h-9 items-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Portal Utama
+              </button>
+            )}
 
             <button
               type="button"
               onClick={handleSellerSignOut}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              className="ft-btn-press inline-flex h-9 items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3 text-xs font-semibold text-red-700 hover:bg-red-50 whitespace-nowrap"
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Keluar</span>
+              <span>Keluar dari Panel Penjual</span>
             </button>
           </div>
         </div>
@@ -492,7 +999,7 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
 
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
         {/* 4-Column Metric Strip */}
-        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 sm:grid-cols-4">
+        <div className="ft-metric-strip grid grid-cols-2 sm:grid-cols-4">
           <div className="bg-white p-4">
             <p className="text-xs font-medium text-slate-500">Total Lisensi</p>
             <p className="font-mono-num mt-1 text-2xl font-bold text-slate-900">
@@ -520,10 +1027,10 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
         </div>
 
         {/* Form Buat Kode Aktivasi Baru */}
-        <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+        <section className="mt-6 ft-card p-5 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-bold text-slate-900 sm:text-lg">
+              <h2 className="text-base font-bold tracking-tight text-slate-900 sm:text-lg">
                 Terbitkan Kode Aktivasi Pembeli Baru
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
@@ -550,8 +1057,8 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
                 required
                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
               />
-              <p className="mt-1 font-mono-num text-[11px] text-slate-500 truncate">
-                Link warga: ?desa={previewSlug}
+              <p className="mt-1 text-[11px] text-slate-500">
+                Link aktivasi pembeli muncul otomatis setelah kode dibuat. Link pelanggan baru aktif setelah Admin menekan Bagikan ke Pelanggan.
               </p>
             </div>
 
@@ -624,68 +1131,111 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
             </div>
           )}
 
-          {newlyIssued && (
-            <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <p className="flex items-center gap-1.5 text-sm font-bold text-emerald-900">
-                    <CheckCircle2 className="h-4 w-4 text-emerald-700" />
-                    <span>Kode Aktivasi Siap Dikirim ke Pembeli</span>
-                  </p>
-                  <p className="mt-1 text-xs text-emerald-900">
-                    Wilayah: <span className="font-semibold">{newlyIssued.boundVillageName}</span>{' '}
-                    <span aria-hidden="true">·</span> Kode:{' '}
-                    <span className="font-mono-num font-extrabold">{newlyIssued.code}</span>
-                  </p>
+          {newlyIssued && (() => {
+            const activationUrl = `${shareableBaseUrl}?aktivasi=${encodeURIComponent(
+              newlyIssued.code
+            )}`;
+            return (
+              <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-3">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="flex items-center gap-1.5 text-sm font-bold text-emerald-900">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-700" />
+                      <span>Kode &amp; Link Pembeli Siap Dikirim</span>
+                    </p>
+                    <p className="mt-1 text-xs text-emerald-900">
+                      Wilayah: <span className="font-semibold">{newlyIssued.boundVillageName}</span>{' '}
+                      <span aria-hidden="true">·</span> Kode:{' '}
+                      <span className="font-mono-num font-extrabold">{newlyIssued.code}</span>
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleCopyText('new-code', newlyIssued.code)}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                    >
+                      {copiedId === 'new-code' ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      <span>{copiedId === 'new-code' ? 'Kode Disalin' : 'Salin Kode'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopyText(
+                          'new-wa',
+                          buildWhatsappTemplate(
+                            newlyIssued.code,
+                            newlyIssued.boundVillageName
+                          )
+                        )
+                      }
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 text-xs font-bold text-white hover:bg-emerald-800"
+                    >
+                      {copiedId === 'new-wa' ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {copiedId === 'new-wa'
+                          ? 'Pesan WA Disalin'
+                          : 'Salin Pesan Panduan WA'}
+                      </span>
+                    </button>
+                  </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleCopyText(`new-code`, newlyIssued.code)}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
-                  >
-                    {copiedId === 'new-code' ? (
-                      <Check className="h-3.5 w-3.5" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                    <span>{copiedId === 'new-code' ? 'Kode Disalin' : 'Salin Kode'}</span>
-                  </button>
+                <div className="grid grid-cols-1 gap-2 border-t border-emerald-200/80 pt-3 sm:grid-cols-2">
+                  <div className="rounded-lg border border-emerald-200 bg-white px-3 py-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-slate-700">
+                        Link Aktivasi Pembeli (sekali pakai)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText('new-act-url', activationUrl)}
+                        className="text-[11px] font-bold text-blue-700 hover:underline whitespace-nowrap"
+                      >
+                        {copiedId === 'new-act-url' ? 'Disalin' : 'Salin Link'}
+                      </button>
+                    </div>
+                    <p className="mt-0.5 font-mono-num text-[11px] text-slate-600 break-all">
+                      {activationUrl}
+                    </p>
+                  </div>
 
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleCopyText(
-                        'new-wa',
-                        buildWhatsappTemplate(
-                          newlyIssued.code,
-                          newlyIssued.boundVillageName
-                        )
-                      )
-                    }
-                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 text-xs font-bold text-white hover:bg-emerald-800"
-                  >
-                    {copiedId === 'new-wa' ? (
-                      <Check className="h-3.5 w-3.5" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                    <span>
-                      {copiedId === 'new-wa'
-                        ? 'Pesan WA Disalin'
-                        : 'Salin Pesan Panduan WA'}
-                    </span>
-                  </button>
+                  <div className="rounded-lg border border-emerald-200 bg-white px-3 py-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-slate-700">
+                        Link Login Admin &amp; Bendahara
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText('new-staff-url', sharedStaffLoginUrl)}
+                        className="text-[11px] font-bold text-blue-700 hover:underline whitespace-nowrap"
+                      >
+                        {copiedId === 'new-staff-url' ? 'Disalin' : 'Salin Link'}
+                      </button>
+                    </div>
+                    <p className="mt-0.5 font-mono-num text-[11px] text-slate-600 break-all">
+                      {sharedStaffLoginUrl}
+                    </p>
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </section>
 
         {/* Daftar Pembeli & Kode Aktivasi */}
-        <section className="mt-6 rounded-2xl border border-slate-200 bg-white">
-          <div className="flex flex-col gap-3 border-b border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+        <section className="mt-6 ft-card overflow-hidden">
+          <div className="flex flex-col gap-3 border-b border-slate-100 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
             <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
               {(
                 [
@@ -721,6 +1271,26 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
               />
             </div>
           </div>
+
+          {actionWarning && (
+            <div
+              role="alert"
+              className="m-4 flex items-start justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900"
+            >
+              <div className="flex items-start gap-2">
+                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                <span>{actionWarning}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActionWarning(null)}
+                aria-label="Tutup peringatan"
+                className="rounded p-0.5 text-amber-700 hover:bg-amber-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
 
           {dataError && (
             <div
@@ -758,7 +1328,7 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
               </p>
             </div>
           ) : (
-            <div className="divide-y divide-slate-200">
+            <div className="divide-y divide-slate-100">
               {filteredItems.map(({ codeDoc, tenant, note, effectiveState }) => {
                 const statusText =
                   effectiveState === 'active'
@@ -805,7 +1375,9 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
                         )}
                         <span aria-hidden="true">·</span>
                         <span className="font-mono-num">
-                          ?desa={tenant?.slug || codeDoc.targetSlug}
+                          {effectiveState === 'unused'
+                            ? `?aktivasi=${codeDoc.code}`
+                            : '?login=staff'}
                         </span>
                         {tenant?.activePeriode && (
                           <>
@@ -822,7 +1394,7 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
                       {effectiveState === 'unused' && (
                         <button
                           type="button"
@@ -835,12 +1407,12 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
                               )
                             )
                           }
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 text-[11px] font-semibold text-blue-800 whitespace-nowrap hover:bg-blue-100 sm:gap-1.5 sm:px-2.5 sm:text-xs"
                         >
                           {copiedId === `wa-${codeDoc.code}` ? (
-                            <Check className="h-3.5 w-3.5" />
+                            <Check className="h-3.5 w-3.5 shrink-0" />
                           ) : (
-                            <KeyRound className="h-3.5 w-3.5" />
+                            <KeyRound className="h-3.5 w-3.5 shrink-0" />
                           )}
                           <span>
                             {copiedId === `wa-${codeDoc.code}`
@@ -850,16 +1422,27 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
                         </button>
                       )}
 
+                      {tenant && (
+                        <button
+                          type="button"
+                          onClick={() => openEditLabelModal(codeDoc, tenant)}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 text-[11px] font-semibold text-slate-700 whitespace-nowrap hover:bg-slate-50 sm:px-2.5 sm:text-xs"
+                        >
+                          <Pencil className="h-3.5 w-3.5 shrink-0" />
+                          <span>Edit label</span>
+                        </button>
+                      )}
+
                       {effectiveState === 'disabled' ? (
                         <button
                           type="button"
                           onClick={() =>
                             requestToggleStatus(codeDoc, tenant, 'active')
                           }
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 text-[11px] font-semibold text-emerald-800 whitespace-nowrap hover:bg-emerald-100 sm:gap-1.5 sm:px-2.5 sm:text-xs"
                         >
-                          <ShieldCheck className="h-3.5 w-3.5" />
-                          <span>Aktifkan Kembali</span>
+                          <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                          <span>Aktifkan</span>
                         </button>
                       ) : (
                         <button
@@ -867,21 +1450,33 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
                           onClick={() =>
                             requestToggleStatus(codeDoc, tenant, 'disabled')
                           }
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2 text-[11px] font-semibold text-amber-900 whitespace-nowrap hover:bg-amber-100 sm:gap-1.5 sm:px-2.5 sm:text-xs"
                         >
-                          <ShieldOff className="h-3.5 w-3.5" />
+                          <ShieldOff className="h-3.5 w-3.5 shrink-0" />
                           <span>Nonaktifkan</span>
                         </button>
                       )}
 
-                      {!tenant && (
+                      {tenant ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleRequestDeleteTenant(codeDoc, tenant, effectiveState)
+                          }
+                          aria-label={`Hapus tenant ${tenant.name || codeDoc.boundVillageName}`}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-red-200 bg-white px-2 text-[11px] font-semibold text-red-700 whitespace-nowrap hover:bg-red-50 sm:px-2.5 sm:text-xs"
+                        >
+                          <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                          <span>Hapus</span>
+                        </button>
+                      ) : (
                         <button
                           type="button"
                           onClick={() => requestDeleteUnused(codeDoc)}
                           aria-label={`Hapus kode ${codeDoc.code}`}
-                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 text-xs font-semibold text-red-700 hover:bg-red-50"
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-red-200 bg-white px-2 text-[11px] font-semibold text-red-700 whitespace-nowrap hover:bg-red-50 sm:px-2.5 sm:text-xs"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Trash2 className="h-3.5 w-3.5 shrink-0" />
                           <span>Hapus</span>
                         </button>
                       )}
@@ -901,7 +1496,7 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
         </div>
 
         {/* Panduan Setup Domain Vercel & Pindah Akun Firebase (Khusus Penjual) */}
-        <section className="mt-6 rounded-2xl border border-slate-200 bg-white">
+        <section className="mt-6 ft-card overflow-hidden">
           <button
             type="button"
             onClick={() => setShowDomainGuide((prev) => !prev)}
@@ -1083,6 +1678,294 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
         onConfirm={handleConfirmExecute}
         onCancel={() => setConfirmAction(null)}
       />
+
+      {/* Edit Label Tenant Modal */}
+      {editLabelTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-label-modal-title"
+        >
+          <div className="ft-modal w-full max-w-md p-6">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2
+                  id="edit-label-modal-title"
+                  className="text-base font-extrabold text-slate-900"
+                >
+                  Edit label tenant
+                </h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  Mengubah nama tampilan saja tanpa mengubah email Admin.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditLabelTarget(null)}
+                disabled={isSavingLabel}
+                aria-label="Tutup modal edit label"
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
+              <div>
+                Email Admin:{' '}
+                <span className="font-semibold text-slate-900">
+                  {editLabelTarget.tenant.ownerEmail}
+                </span>
+              </div>
+              <div className="mt-0.5 font-mono-num">
+                Kode: {editLabelTarget.codeDoc.code}
+              </div>
+            </div>
+
+            <form onSubmit={handleSaveLabel} className="mt-4 space-y-4">
+              <div>
+                <label
+                  htmlFor="edit-tenant-label-input"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Nama tampilan tenant
+                </label>
+                <input
+                  id="edit-tenant-label-input"
+                  type="text"
+                  value={editLabelValue}
+                  onChange={(e) => setEditLabelValue(e.target.value)}
+                  maxLength={VILLAGE_NAME_MAX}
+                  placeholder="Contoh: Tes Aktif atau Tes Nonaktif"
+                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+                  autoFocus
+                />
+              </div>
+
+              {editLabelError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+                >
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{editLabelError}</span>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditLabelTarget(null)}
+                  disabled={isSavingLabel}
+                  className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingLabel}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-700 px-4 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-60"
+                >
+                  <span>{isSavingLabel ? 'Menyimpan...' : 'Simpan Label'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Permanent Delete Tenant Confirmation Modal */}
+      {deleteTarget && (() => {
+        const targetName =
+          deleteTarget.tenant.name || deleteTarget.codeDoc.boundVillageName;
+        const nameMatches = deleteConfirmText === targetName;
+        const canConfirmDelete = hasExportedBackup && nameMatches;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-tenant-modal-title"
+          >
+            <div className="ft-modal ft-scroll max-h-[90dvh] w-full max-w-lg overflow-y-auto p-6">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-600 ring-1 ring-inset ring-red-200/80">
+                    <Trash2 className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h2
+                      id="delete-tenant-modal-title"
+                      className="text-base font-extrabold text-slate-900"
+                    >
+                      Hapus Permanen Tenant?
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-600">
+                      Menghapus ruang kerja, kode aktivasi, data meter, akses login Admin/Bendahara, snapshot publik, dan catatan Penjual.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDeleteTarget(null)}
+                  disabled={isDeletingTenant}
+                  aria-label="Tutup modal hapus tenant"
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700 space-y-1">
+                <div>
+                  Nama Tenant:{' '}
+                  <span className="font-bold text-slate-900">{targetName}</span>
+                </div>
+                <div>
+                  Email Admin:{' '}
+                  <span className="font-semibold text-slate-900">
+                    {deleteTarget.tenant.ownerEmail}
+                  </span>
+                </div>
+                <div className="font-mono-num text-slate-500">
+                  Kode: {deleteTarget.codeDoc.code} · ?desa={deleteTarget.tenant.slug}
+                </div>
+              </div>
+
+              <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-[11px] leading-relaxed text-amber-950">
+                <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
+                <span>
+                  Data <strong>Buku Kas Bendahara tetap dipertahankan</strong> di database sebagai arsip dan tidak ikut terhapus.
+                </span>
+              </div>
+
+              {/* Step 1: Mandatory Export before delete */}
+              <div
+                className={`mt-4 rounded-xl border p-3.5 ${
+                  hasExportedBackup
+                    ? 'border-emerald-200 bg-emerald-50/60'
+                    : 'border-blue-200 bg-blue-50/60'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p
+                    className={`text-xs font-bold ${
+                      hasExportedBackup ? 'text-emerald-950' : 'text-blue-950'
+                    }`}
+                  >
+                    1. Export data tenant (Excel/JSON) — Wajib
+                  </p>
+                  {hasExportedBackup && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <span>Selesai</span>
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-700">
+                  <strong>Excel</strong> memuat ringkasan, data meter per periode, dan Buku Kas Bendahara. <strong>JSON</strong> memuat seluruh data lengkap termasuk catatan privat Penjual, akun/undangan Bendahara, dan snapshot publik.
+                </p>
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleExportTenant('excel')}
+                    disabled={isExporting || isDeletingTenant}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-blue-300 bg-white px-3 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-60"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>{isExporting ? 'Menyiapkan...' : 'Export Excel'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleExportTenant('json')}
+                    disabled={isExporting || isDeletingTenant}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-blue-300 bg-white px-3 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-60"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>{isExporting ? 'Menyiapkan...' : 'Export JSON'}</span>
+                  </button>
+                </div>
+                {exportNotice && (
+                  <p className="mt-2 flex items-start gap-1.5 text-[11px] font-semibold text-emerald-800">
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{exportNotice}</span>
+                  </p>
+                )}
+              </div>
+
+              {/* Step 2: Exact name confirmation */}
+              <div className="mt-4">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="delete-tenant-confirm-input"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    2. Ketik nama tenant persis sama:{' '}
+                    <span className="font-extrabold text-red-700 select-all">
+                      {targetName}
+                    </span>
+                  </label>
+                  {nameMatches && (
+                    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-bold text-emerald-700">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <span>Cocok</span>
+                    </span>
+                  )}
+                </div>
+                <input
+                  id="delete-tenant-confirm-input"
+                  type="text"
+                  value={deleteConfirmText}
+                  onChange={(e) => setDeleteConfirmText(e.target.value)}
+                  disabled={isDeletingTenant}
+                  placeholder={targetName}
+                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-red-600 focus:outline-none disabled:opacity-60"
+                />
+              </div>
+
+              {deleteError && (
+                <div
+                  role="alert"
+                  className="mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+                >
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{deleteError}</span>
+                </div>
+              )}
+
+              {!hasExportedBackup && (
+                <p className="mt-3 text-[11px] font-medium text-slate-500">
+                  Tombol <strong>Hapus Permanen</strong> akan aktif setelah Anda mengunduh minimal satu file backup dan mengetik nama tenant persis sama.
+                </p>
+              )}
+
+              <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  onClick={() => setDeleteTarget(null)}
+                  disabled={isDeletingTenant}
+                  className="inline-flex h-10 items-center justify-center rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleExecuteDeleteTenant()}
+                  disabled={!canConfirmDelete || isDeletingTenant}
+                  className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-red-700 px-4 text-xs font-bold text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>
+                    {isDeletingTenant ? 'Menghapus Permanen...' : 'Hapus Permanen'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

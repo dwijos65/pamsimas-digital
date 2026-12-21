@@ -1,3 +1,4 @@
+import * as XLSX from 'xlsx';
 import {
   collection,
   doc,
@@ -447,6 +448,1008 @@ export async function removeUnusedActivationCode(code: string): Promise<void> {
     await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `activationCodes/${code}`);
+  }
+}
+
+// --- Seller Panel Passcode Security (PBKDF2-SHA256 + 5-attempt / 10-min lockout) ---
+
+export const SELLER_PASSCODE_MIN = 6;
+export const SELLER_PASSCODE_MAX_ATTEMPTS = 5;
+export const SELLER_PASSCODE_LOCK_MS = 10 * 60 * 1000;
+
+const SELLER_PASSCODE_DOC_PATH = 'sellerSecurity/passcode';
+const SELLER_PASSCODE_LOCK_KEY = 'pamsimas_seller_passcode_lock_v1';
+const SELLER_PASSCODE_SESSION_KEY = 'pamsimas_seller_passcode_unlocked_uid_v1';
+
+interface SellerPasscodeSecurityDoc {
+  salt: string;
+  hash: string;
+  failedAttempts: number;
+  lockedUntilMs: number;
+  updatedByUid: string;
+  updatedAt?: Timestamp | null;
+}
+
+interface LocalSellerLockState {
+  failedAttempts: number;
+  lockedUntilMs: number;
+}
+
+export interface SellerPasscodeState {
+  configured: boolean;
+  failedAttempts: number;
+  lockedUntilMs: number;
+}
+
+export interface SellerPasscodeVerifyResult {
+  ok: boolean;
+  failedAttempts: number;
+  lockedUntilMs: number;
+  remainingAttempts: number;
+  message?: string;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.trim();
+  const out = new Uint8Array(Math.floor(clean.length / 2));
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16) || 0;
+  }
+  return out;
+}
+
+function timingSafeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length || a.length === 0) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function hashSellerPasscode(passcode: string, saltHex: string): Promise<string> {
+  const enc = new TextEncoder();
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(passcode),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveBits']
+  );
+  const saltBytes = hexToBytes(saltHex);
+  const derived = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: saltBytes.buffer.slice(
+        saltBytes.byteOffset,
+        saltBytes.byteOffset + saltBytes.byteLength
+      ) as ArrayBuffer,
+      iterations: 100000,
+      hash: 'SHA-256',
+    },
+    keyMaterial,
+    256
+  );
+  return bytesToHex(new Uint8Array(derived));
+}
+
+function readLocalSellerLock(): LocalSellerLockState {
+  if (typeof window === 'undefined') return { failedAttempts: 0, lockedUntilMs: 0 };
+  try {
+    const raw = window.localStorage.getItem(SELLER_PASSCODE_LOCK_KEY);
+    if (!raw) return { failedAttempts: 0, lockedUntilMs: 0 };
+    const parsed = JSON.parse(raw) as Partial<LocalSellerLockState>;
+    return {
+      failedAttempts: Math.max(0, Math.min(SELLER_PASSCODE_MAX_ATTEMPTS, Number(parsed.failedAttempts) || 0)),
+      lockedUntilMs: Math.max(0, Number(parsed.lockedUntilMs) || 0),
+    };
+  } catch {
+    return { failedAttempts: 0, lockedUntilMs: 0 };
+  }
+}
+
+function writeLocalSellerLock(state: LocalSellerLockState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (state.failedAttempts <= 0 && state.lockedUntilMs <= 0) {
+      window.localStorage.removeItem(SELLER_PASSCODE_LOCK_KEY);
+    } else {
+      window.localStorage.setItem(SELLER_PASSCODE_LOCK_KEY, JSON.stringify(state));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function getSellerPasscodeUnlockedUid(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.sessionStorage.getItem(SELLER_PASSCODE_SESSION_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setSellerPasscodeUnlockedUid(uid: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (uid) {
+      window.sessionStorage.setItem(SELLER_PASSCODE_SESSION_KEY, uid);
+    } else {
+      window.sessionStorage.removeItem(SELLER_PASSCODE_SESSION_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function loadSellerPasscodeState(): Promise<SellerPasscodeState> {
+  const local = readLocalSellerLock();
+  const now = Date.now();
+  try {
+    const snap = await getDoc(doc(db, 'sellerSecurity', 'passcode'));
+    if (!snap.exists()) {
+      return {
+        configured: false,
+        failedAttempts: 0,
+        lockedUntilMs: local.lockedUntilMs > now ? local.lockedUntilMs : 0,
+      };
+    }
+    const data = snap.data() as SellerPasscodeSecurityDoc;
+    const mergedLockedUntil = Math.max(Number(data.lockedUntilMs) || 0, local.lockedUntilMs);
+    if (mergedLockedUntil > now) {
+      return {
+        configured: true,
+        failedAttempts: Math.max(Number(data.failedAttempts) || 0, local.failedAttempts),
+        lockedUntilMs: mergedLockedUntil,
+      };
+    }
+    if (mergedLockedUntil > 0 && mergedLockedUntil <= now) {
+      writeLocalSellerLock({ failedAttempts: 0, lockedUntilMs: 0 });
+      return { configured: true, failedAttempts: 0, lockedUntilMs: 0 };
+    }
+    return {
+      configured: true,
+      failedAttempts: Math.max(Number(data.failedAttempts) || 0, local.failedAttempts),
+      lockedUntilMs: 0,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, SELLER_PASSCODE_DOC_PATH);
+  }
+}
+
+export async function setupSellerPasscode(rawPasscode: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Silakan masuk dengan akun Google Penjual terlebih dahulu.');
+  }
+  const passcode = rawPasscode.trim();
+  if (passcode.length < SELLER_PASSCODE_MIN) {
+    throw new Error(`Passcode Penjual minimal ${SELLER_PASSCODE_MIN} karakter.`);
+  }
+
+  const saltBytes = new Uint8Array(16);
+  crypto.getRandomValues(saltBytes);
+  const salt = bytesToHex(saltBytes);
+  const hash = await hashSellerPasscode(passcode, salt);
+
+  try {
+    await setDoc(doc(db, 'sellerSecurity', 'passcode'), {
+      salt,
+      hash,
+      failedAttempts: 0,
+      lockedUntilMs: 0,
+      updatedByUid: user.uid,
+      updatedAt: serverTimestamp(),
+    });
+    writeLocalSellerLock({ failedAttempts: 0, lockedUntilMs: 0 });
+    setSellerPasscodeUnlockedUid(user.uid);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, SELLER_PASSCODE_DOC_PATH);
+  }
+}
+
+export async function verifySellerPasscode(
+  rawPasscode: string
+): Promise<SellerPasscodeVerifyResult> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Sesi Google Penjual tidak ditemukan. Silakan masuk ulang.');
+  }
+
+  const ref = doc(db, 'sellerSecurity', 'passcode');
+  let data: SellerPasscodeSecurityDoc;
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      throw new Error('Passcode Penjual belum dibuat. Silakan buat passcode pertama kali.');
+    }
+    data = snap.data() as SellerPasscodeSecurityDoc;
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('belum dibuat')) throw err;
+    handleFirestoreError(err, OperationType.GET, SELLER_PASSCODE_DOC_PATH);
+  }
+
+  const now = Date.now();
+  const local = readLocalSellerLock();
+  const activeLockUntil = Math.max(Number(data.lockedUntilMs) || 0, local.lockedUntilMs);
+  if (activeLockUntil > now) {
+    return {
+      ok: false,
+      failedAttempts: SELLER_PASSCODE_MAX_ATTEMPTS,
+      lockedUntilMs: activeLockUntil,
+      remainingAttempts: 0,
+      message: 'Akses passcode terkunci sementara. Tunggu hingga waktu kunci selesai.',
+    };
+  }
+
+  const hadExpiredLock = activeLockUntil > 0 && activeLockUntil <= now;
+  const baseAttempts = hadExpiredLock
+    ? 0
+    : Math.max(Number(data.failedAttempts) || 0, local.failedAttempts);
+
+  const candidate = rawPasscode.trim();
+  const computedHash = candidate ? await hashSellerPasscode(candidate, data.salt) : '';
+  const matched = timingSafeEqualHex(computedHash, data.hash);
+
+  const batch = writeBatch(db);
+  if (matched) {
+    writeLocalSellerLock({ failedAttempts: 0, lockedUntilMs: 0 });
+    setSellerPasscodeUnlockedUid(user.uid);
+    if ((Number(data.failedAttempts) || 0) > 0 || (Number(data.lockedUntilMs) || 0) > 0) {
+      batch.update(ref, {
+        failedAttempts: 0,
+        lockedUntilMs: 0,
+        updatedByUid: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+      try {
+        await batch.commit();
+      } catch {
+        // non-fatal after successful verification
+      }
+    }
+    return {
+      ok: true,
+      failedAttempts: 0,
+      lockedUntilMs: 0,
+      remainingAttempts: SELLER_PASSCODE_MAX_ATTEMPTS,
+    };
+  }
+
+  const nextAttempts = Math.min(SELLER_PASSCODE_MAX_ATTEMPTS, baseAttempts + 1);
+  const nextLockedUntil =
+    nextAttempts >= SELLER_PASSCODE_MAX_ATTEMPTS ? now + SELLER_PASSCODE_LOCK_MS : 0;
+
+  writeLocalSellerLock({
+    failedAttempts: nextAttempts,
+    lockedUntilMs: nextLockedUntil,
+  });
+
+  batch.update(ref, {
+    failedAttempts: nextAttempts,
+    lockedUntilMs: nextLockedUntil,
+    updatedByUid: user.uid,
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch {
+    // localStorage lock still enforces lockout even on transient write errors
+  }
+
+  const remaining = Math.max(0, SELLER_PASSCODE_MAX_ATTEMPTS - nextAttempts);
+  return {
+    ok: false,
+    failedAttempts: nextAttempts,
+    lockedUntilMs: nextLockedUntil,
+    remainingAttempts: remaining,
+    message:
+      nextLockedUntil > 0
+        ? 'Passcode salah 5 kali. Panel Penjual dikunci sementara selama 10 menit.'
+        : `Passcode salah. Sisa percobaan: ${remaining} kali sebelum dikunci 10 menit.`,
+  };
+}
+
+// --- Seller Tenant Label Edit, Export & Permanent Delete ---
+
+export async function updateTenantDisplayLabel(
+  tenant: TenantProfile,
+  rawName: string
+): Promise<string> {
+  const nextName = rawName.trim().slice(0, VILLAGE_NAME_MAX);
+  if (nextName.length < VILLAGE_NAME_MIN) {
+    throw new Error('Label tenant minimal 2 karakter.');
+  }
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'tenants', tenant.tenantId), {
+    name: nextName,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    const pubRef = doc(db, 'publicTenants', tenant.slug);
+    const pubSnap = await getDoc(pubRef);
+    if (pubSnap.exists()) {
+      batch.update(pubRef, {
+        villageName: nextName,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // ignore if public snapshot doesn't exist yet
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `tenants/${tenant.tenantId}`);
+  }
+  return nextName;
+}
+
+function sanitizeExcelSheetName(raw: string, usedNames: Set<string>): string {
+  const cleaned = (raw || 'Periode')
+    .replace(/[:\\/?*[\]]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 31) || 'Periode';
+  let candidate = cleaned;
+  let counter = 2;
+  while (usedNames.has(candidate)) {
+    const suffix = ` (${counter})`;
+    candidate = `${cleaned.slice(0, 31 - suffix.length).trim()}${suffix}`;
+    counter++;
+  }
+  usedNames.add(candidate);
+  return candidate;
+}
+
+export interface TenantExportResult {
+  filenameBase: string;
+  jsonContent: string;
+  excelBytes: ArrayBuffer;
+  periodCount: number;
+  totalRows: number;
+  cashEntryCount: number;
+  memberCount: number;
+  inviteCount: number;
+  publicRecordCount: number;
+  hasSellerNote: boolean;
+}
+
+interface RawBackupCashConfig {
+  tenantId?: string;
+  openingBalance?: number;
+  openingBalanceDate?: string;
+  incomeCategories?: string[];
+  expenseCategories?: string[];
+  updatedAt?: Timestamp | null;
+}
+
+interface RawBackupCashEntry {
+  entryId?: string;
+  tenantId?: string;
+  receiptNo?: string;
+  date?: string;
+  periode?: string;
+  type?: string;
+  category?: string;
+  amount?: number;
+  description?: string;
+  counterparty?: string;
+  method?: string;
+  source?: string;
+  sourceRef?: string;
+  status?: string;
+  voidReason?: string;
+  recordedBy?: string;
+  recordedRole?: string;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+  updatedAt?: Timestamp | null;
+}
+
+function serializeTimestampLike(value: unknown): string | null {
+  if (!value) return null;
+  if (typeof value === 'object' && value !== null && 'seconds' in value) {
+    const sec = Number((value as { seconds?: unknown }).seconds);
+    if (Number.isFinite(sec)) return new Date(sec * 1000).toISOString();
+  }
+  return null;
+}
+
+export async function exportTenantData(params: {
+  codeDoc: ActivationCodeDoc;
+  tenant: TenantProfile;
+}): Promise<TenantExportResult> {
+  const { codeDoc, tenant } = params;
+  const periodsPath = `tenants/${tenant.tenantId}/periods`;
+  const periodsSnap = await getDocs(
+    query(collection(db, periodsPath), where('tenantId', '==', tenant.tenantId), limit(60))
+  );
+
+  const periodsPayload: Array<{
+    periodId: string;
+    periodeName: string;
+    rows: MeterRecord[];
+  }> = [];
+  let totalRows = 0;
+
+  for (const periodDoc of periodsSnap.docs) {
+    const pData = periodDoc.data() as { periodId: string; periodeName: string };
+    const chunksPath = `tenants/${tenant.tenantId}/periods/${pData.periodId}/chunks`;
+    const chunksSnap = await getDocs(
+      query(
+        collection(db, chunksPath),
+        where('tenantId', '==', tenant.tenantId),
+        where('periodId', '==', pData.periodId),
+        limit(50)
+      )
+    );
+    const chunks = chunksSnap.docs
+      .map((c) => c.data() as { chunkIndex: number; rows: MeterRecord[] })
+      .sort((a, b) => a.chunkIndex - b.chunkIndex);
+    const rows: MeterRecord[] = [];
+    for (const ch of chunks) {
+      if (Array.isArray(ch.rows)) {
+        rows.push(...ch.rows);
+      }
+    }
+    totalRows += rows.length;
+    periodsPayload.push({
+      periodId: pData.periodId,
+      periodeName: pData.periodeName,
+      rows,
+    });
+  }
+
+  // Order according to tenant.periodes first
+  periodsPayload.sort((a, b) => {
+    const ia = tenant.periodes.indexOf(a.periodeName);
+    const ib = tenant.periodes.indexOf(b.periodeName);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return a.periodeName.localeCompare(b.periodeName, 'id');
+  });
+
+  // Read-only Seller backup: Seller private note, Cash Book, Treasurer accounts/invites, Public snapshot
+  const [
+    sellerNoteSnap,
+    cashConfigSnap,
+    cashEntriesSnap,
+    membersSnap,
+    invitesSnap,
+    publicHeaderSnap,
+    publicChunksSnap,
+  ] = await Promise.all([
+    getDoc(doc(db, 'sellerNotes', codeDoc.code)).catch(() => null),
+    getDocs(
+      query(
+        collection(db, `tenants/${tenant.tenantId}/cashConfig`),
+        where('tenantId', '==', tenant.tenantId),
+        limit(20)
+      )
+    ),
+    getDocs(
+      query(
+        collection(db, `tenants/${tenant.tenantId}/cashEntries`),
+        where('tenantId', '==', tenant.tenantId),
+        limit(5000)
+      )
+    ),
+    getDocs(
+      query(
+        collection(db, `tenants/${tenant.tenantId}/members`),
+        where('tenantId', '==', tenant.tenantId),
+        limit(200)
+      )
+    ),
+    getDocs(
+      query(
+        collection(db, 'treasurerInvites'),
+        where('tenantId', '==', tenant.tenantId),
+        limit(200)
+      )
+    ),
+    getDoc(doc(db, 'publicTenants', tenant.slug)).catch(() => null),
+    getDocs(
+      query(
+        collection(db, `publicTenants/${tenant.slug}/chunks`),
+        where('slug', '==', tenant.slug),
+        limit(50)
+      )
+    ).catch(() => null),
+  ]);
+
+  const sellerNoteData =
+    sellerNoteSnap && sellerNoteSnap.exists()
+      ? (sellerNoteSnap.data() as SellerNoteDoc & {
+          createdAt?: Timestamp | null;
+          updatedAt?: Timestamp | null;
+        })
+      : null;
+
+  const cashConfigs = cashConfigSnap.docs.map((d) => {
+    const data = d.data() as RawBackupCashConfig;
+    return {
+      configId: d.id,
+      tenantId: data.tenantId || tenant.tenantId,
+      openingBalance: Number(data.openingBalance) || 0,
+      openingBalanceDate: data.openingBalanceDate || '',
+      incomeCategories: Array.isArray(data.incomeCategories) ? data.incomeCategories : [],
+      expenseCategories: Array.isArray(data.expenseCategories) ? data.expenseCategories : [],
+      updatedAt: serializeTimestampLike(data.updatedAt),
+    };
+  });
+
+  const cashEntries = cashEntriesSnap.docs
+    .map((d) => {
+      const data = d.data() as RawBackupCashEntry;
+      return {
+        entryId: data.entryId || d.id,
+        tenantId: data.tenantId || tenant.tenantId,
+        receiptNo: data.receiptNo || '',
+        date: data.date || '',
+        periode: data.periode || '',
+        type: data.type || '',
+        category: data.category || '',
+        amount: Number(data.amount) || 0,
+        description: data.description || '',
+        counterparty: data.counterparty || '',
+        method: data.method || '',
+        source: data.source || '',
+        sourceRef: data.sourceRef || '',
+        status: data.status || 'active',
+        voidReason: data.voidReason || '',
+        recordedBy: data.recordedBy || '',
+        recordedRole: data.recordedRole || '',
+        createdAtMs: Number(data.createdAtMs) || 0,
+        updatedAtMs: Number(data.updatedAtMs) || 0,
+        updatedAt: serializeTimestampLike(data.updatedAt),
+      };
+    })
+    .sort((a, b) => {
+      const dateCmp = a.date.localeCompare(b.date);
+      if (dateCmp !== 0) return dateCmp;
+      return a.createdAtMs - b.createdAtMs;
+    });
+
+  const treasurerMembers = membersSnap.docs.map((d) => {
+    const data = d.data() as Record<string, unknown>;
+    return {
+      ...data,
+      uid: String(data.uid || d.id),
+      createdAt: serializeTimestampLike(data.createdAt),
+      updatedAt: serializeTimestampLike(data.updatedAt),
+    };
+  });
+
+  const treasurerInvites = invitesSnap.docs.map((d) => {
+    const data = d.data() as Record<string, unknown>;
+    return {
+      ...data,
+      code: String(data.code || d.id),
+      claimedAt: serializeTimestampLike(data.claimedAt),
+      createdAt: serializeTimestampLike(data.createdAt),
+      updatedAt: serializeTimestampLike(data.updatedAt),
+    };
+  });
+
+  const publicHeader =
+    publicHeaderSnap && publicHeaderSnap.exists()
+      ? (() => {
+          const data = publicHeaderSnap.data() as Record<string, unknown>;
+          return {
+            ...data,
+            updatedAt: serializeTimestampLike(data.updatedAt),
+          };
+        })()
+      : null;
+
+  const publicRecords: PublicBillRecord[] = [];
+  if (publicChunksSnap) {
+    const sortedChunks = publicChunksSnap.docs
+      .map((d) => d.data() as { chunkIndex: number; records: PublicBillRecord[] })
+      .sort((a, b) => a.chunkIndex - b.chunkIndex);
+    for (const ch of sortedChunks) {
+      if (Array.isArray(ch.records)) {
+        publicRecords.push(...ch.records);
+      }
+    }
+  }
+
+  const exportObject = {
+    exportedAt: new Date().toISOString(),
+    backupVersion: 2,
+    note:
+      'Backup lengkap seluruh data tenant di cloud (termasuk Buku Kas Bendahara, catatan privat Penjual, akun/undangan Bendahara, dan snapshot publik warga). Data Buku Kas Bendahara tetap dipertahankan di database saat tenant dihapus. Kata sandi login dikelola terenkripsi oleh Firebase Authentication dan tidak pernah diekspor.',
+    activationCode: {
+      code: codeDoc.code,
+      boundVillageName: codeDoc.boundVillageName,
+      targetSlug: codeDoc.targetSlug,
+      status: codeDoc.status,
+      createdByUid: codeDoc.createdByUid,
+      tenantId: codeDoc.tenantId || tenant.tenantId,
+      ownerUid: codeDoc.ownerUid || tenant.ownerUid,
+      claimedAt: serializeTimestampLike(codeDoc.claimedAt),
+      createdAt: serializeTimestampLike(codeDoc.createdAt),
+      updatedAt: serializeTimestampLike(codeDoc.updatedAt),
+    },
+    sellerNote: sellerNoteData
+      ? {
+          code: sellerNoteData.code,
+          note: sellerNoteData.note || '',
+          createdByUid: sellerNoteData.createdByUid,
+          createdAt: serializeTimestampLike(sellerNoteData.createdAt),
+          updatedAt: serializeTimestampLike(sellerNoteData.updatedAt),
+        }
+      : null,
+    tenant: {
+      tenantId: tenant.tenantId,
+      name: tenant.name,
+      boundVillageName: codeDoc.boundVillageName,
+      slug: tenant.slug,
+      ownerUid: tenant.ownerUid,
+      ownerEmail: tenant.ownerEmail,
+      status: tenant.status,
+      activePeriode: tenant.activePeriode,
+      periodes: tenant.periodes,
+      organizationProfile: tenant.organizationProfile || null,
+      fineConfig: tenant.fineConfig || null,
+      tariffConfig: tenant.tariffConfig || null,
+      adminFeeConfig: tenant.adminFeeConfig || null,
+      createdAt: serializeTimestampLike(tenant.createdAt),
+      updatedAt: serializeTimestampLike(tenant.updatedAt),
+    },
+    summary: {
+      periodCount: periodsPayload.length,
+      totalMeterRows: totalRows,
+      cashConfigCount: cashConfigs.length,
+      cashEntryCount: cashEntries.length,
+      treasurerMemberCount: treasurerMembers.length,
+      treasurerInviteCount: treasurerInvites.length,
+      publicRecordCount: publicRecords.length,
+      hasSellerNote: Boolean(sellerNoteData?.note),
+    },
+    periods: periodsPayload,
+    cashBook: {
+      configs: cashConfigs,
+      entries: cashEntries,
+    },
+    treasurerAccounts: {
+      members: treasurerMembers,
+      invites: treasurerInvites,
+    },
+    publicSnapshot: {
+      header: publicHeader,
+      records: publicRecords,
+    },
+  };
+
+  const usedSheetNames = new Set<string>();
+  const wb = XLSX.utils.book_new();
+
+  const primaryCashConfig = cashConfigs[0] || null;
+  const summaryRows: Array<Array<string | number>> = [
+    ['Informasi Backup Lengkap Tenant PAMSIMAS Digital', ''],
+    ['Tanggal Ekspor', new Date().toLocaleString('id-ID')],
+    ['Nama Tenant', tenant.name],
+    ['Wilayah Terikat', codeDoc.boundVillageName],
+    ['Kode Aktivasi', codeDoc.code],
+    ['Email Admin', tenant.ownerEmail],
+    ['Slug Portal Warga', `?desa=${tenant.slug}`],
+    ['Status', tenant.status === 'active' ? 'Aktif' : 'Nonaktif'],
+    ['Periode Aktif', tenant.activePeriode || '-'],
+    ['Jumlah Periode Meter', periodsPayload.length],
+    ['Total Data Meter', totalRows],
+    ['Jumlah Transaksi Kas Bendahara', cashEntries.length],
+    ['Saldo Awal Kas', primaryCashConfig ? primaryCashConfig.openingBalance : 0],
+    ['Tanggal Saldo Awal Kas', primaryCashConfig?.openingBalanceDate || '-'],
+    ['Jumlah Akun Bendahara', treasurerMembers.length],
+    ['Jumlah Undangan Bendahara', treasurerInvites.length],
+    ['Catatan Privat Penjual', sellerNoteData?.note ? 'Ada (tersimpan lengkap di JSON)' : 'Tidak ada'],
+    [
+      'Catatan Penting',
+      'Catatan privat Penjual, daftar akun/undangan Bendahara, dan snapshot publik warga tersedia lengkap di file Export JSON. Data Buku Kas Bendahara tetap tersimpan di database saat tenant dihapus.',
+    ],
+  ];
+
+  if (tenant.organizationProfile) {
+    summaryRows.push(['', '']);
+    summaryRows.push(['Profil Paguyuban', '']);
+    if (tenant.organizationProfile.name) {
+      summaryRows.push(['Nama Paguyuban', tenant.organizationProfile.name]);
+    }
+    if (tenant.organizationProfile.address) {
+      summaryRows.push(['Alamat', tenant.organizationProfile.address]);
+    }
+    if (tenant.organizationProfile.adminWa) {
+      summaryRows.push(['No WA Pengurus', tenant.organizationProfile.adminWa]);
+    }
+    if (tenant.organizationProfile.chairpersonName) {
+      summaryRows.push(['Nama Ketua', tenant.organizationProfile.chairpersonName]);
+    }
+    if (tenant.organizationProfile.treasurerName) {
+      summaryRows.push(['Nama Bendahara', tenant.organizationProfile.treasurerName]);
+    }
+  }
+
+  const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
+  wsSummary['!cols'] = [{ wch: 30 }, { wch: 58 }];
+  XLSX.utils.book_append_sheet(
+    wb,
+    wsSummary,
+    sanitizeExcelSheetName('Ringkasan Tenant', usedSheetNames)
+  );
+
+  const excelHeader = [
+    'No',
+    'No Meter',
+    'Nama',
+    'Alamat',
+    'No WA',
+    'Meter Awal',
+    'Meter Akhir',
+    'Harga',
+    'Telat Bulan',
+    'Status',
+    'Periode',
+  ];
+
+  if (periodsPayload.length === 0) {
+    const wsEmpty = XLSX.utils.aoa_to_sheet([excelHeader]);
+    wsEmpty['!cols'] = [
+      { wch: 6 },
+      { wch: 14 },
+      { wch: 24 },
+      { wch: 28 },
+      { wch: 16 },
+      { wch: 12 },
+      { wch: 12 },
+      { wch: 12 },
+      { wch: 12 },
+      { wch: 14 },
+      { wch: 18 },
+    ];
+    XLSX.utils.book_append_sheet(
+      wb,
+      wsEmpty,
+      sanitizeExcelSheetName('Data Meter', usedSheetNames)
+    );
+  } else {
+    for (const period of periodsPayload) {
+      const sheetRows = period.rows.map((row) => [
+        row.no,
+        row.noMeter,
+        row.nama,
+        row.alamat,
+        row.noWa,
+        row.meterAwal,
+        row.meterAkhir ?? '',
+        row.harga,
+        row.telatBulan,
+        row.status,
+        row.periode || period.periodeName,
+      ]);
+      const ws = XLSX.utils.aoa_to_sheet([excelHeader, ...sheetRows]);
+      ws['!cols'] = [
+        { wch: 6 },
+        { wch: 14 },
+        { wch: 24 },
+        { wch: 28 },
+        { wch: 16 },
+        { wch: 12 },
+        { wch: 12 },
+        { wch: 12 },
+        { wch: 12 },
+        { wch: 14 },
+        { wch: 18 },
+      ];
+      XLSX.utils.book_append_sheet(
+        wb,
+        ws,
+        sanitizeExcelSheetName(period.periodeName, usedSheetNames)
+      );
+    }
+  }
+
+  // Sheet: Buku Kas Bendahara
+  const cashHeader = [
+    'No Kwitansi',
+    'Tanggal',
+    'Periode',
+    'Jenis',
+    'Kategori',
+    'Nominal',
+    'Keterangan',
+    'Pihak / Pelanggan',
+    'Metode',
+    'Sumber',
+    'Referensi',
+    'Status',
+    'Alasan Batal',
+    'Dicatat Oleh',
+    'Peran',
+  ];
+  const cashRows = cashEntries.map((entry) => [
+    entry.receiptNo,
+    entry.date,
+    entry.periode,
+    entry.type === 'income' ? 'Pemasukan' : entry.type === 'expense' ? 'Pengeluaran' : entry.type,
+    entry.category,
+    entry.amount,
+    entry.description,
+    entry.counterparty,
+    entry.method,
+    entry.source === 'bill' ? 'Tagihan' : entry.source === 'manual' ? 'Manual' : entry.source,
+    entry.sourceRef,
+    entry.status === 'void' ? 'Batal' : 'Aktif',
+    entry.voidReason,
+    entry.recordedBy,
+    entry.recordedRole === 'treasurer' ? 'Bendahara' : entry.recordedRole === 'owner' ? 'Admin' : entry.recordedRole,
+  ]);
+  const wsCash = XLSX.utils.aoa_to_sheet([cashHeader, ...cashRows]);
+  wsCash['!cols'] = [
+    { wch: 18 },
+    { wch: 12 },
+    { wch: 16 },
+    { wch: 13 },
+    { wch: 22 },
+    { wch: 14 },
+    { wch: 30 },
+    { wch: 22 },
+    { wch: 10 },
+    { wch: 10 },
+    { wch: 18 },
+    { wch: 10 },
+    { wch: 22 },
+    { wch: 22 },
+    { wch: 12 },
+  ];
+  XLSX.utils.book_append_sheet(
+    wb,
+    wsCash,
+    sanitizeExcelSheetName('Buku Kas Bendahara', usedSheetNames)
+  );
+
+  // Sheet: Konfigurasi Kas
+  const cashConfigRows: Array<Array<string | number>> = [
+    ['Konfigurasi Buku Kas Bendahara', ''],
+    ['Saldo Awal', primaryCashConfig ? primaryCashConfig.openingBalance : 0],
+    ['Tanggal Saldo Awal', primaryCashConfig?.openingBalanceDate || '-'],
+    ['', ''],
+    ['Kategori Pemasukan', 'Kategori Pengeluaran'],
+  ];
+  const incomeCats = primaryCashConfig?.incomeCategories || [];
+  const expenseCats = primaryCashConfig?.expenseCategories || [];
+  const maxCats = Math.max(incomeCats.length, expenseCats.length);
+  for (let i = 0; i < maxCats; i++) {
+    cashConfigRows.push([incomeCats[i] || '', expenseCats[i] || '']);
+  }
+  const wsCashCfg = XLSX.utils.aoa_to_sheet(cashConfigRows);
+  wsCashCfg['!cols'] = [{ wch: 28 }, { wch: 28 }];
+  XLSX.utils.book_append_sheet(
+    wb,
+    wsCashCfg,
+    sanitizeExcelSheetName('Konfigurasi Kas', usedSheetNames)
+  );
+
+  const rawExcel = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
+  const safeSlug = slugifyVillageName(tenant.slug || tenant.name).slice(0, 48);
+  const dateTag = new Date().toISOString().slice(0, 10);
+
+  return {
+    filenameBase: `backup-${safeSlug}-${dateTag}`,
+    jsonContent: JSON.stringify(exportObject, null, 2),
+    excelBytes: rawExcel,
+    periodCount: periodsPayload.length,
+    totalRows,
+    cashEntryCount: cashEntries.length,
+    memberCount: treasurerMembers.length,
+    inviteCount: treasurerInvites.length,
+    publicRecordCount: publicRecords.length,
+    hasSellerNote: Boolean(sellerNoteData?.note),
+  };
+}
+
+export async function deleteTenantPermanently(params: {
+  code: string;
+  tenant: TenantProfile;
+}): Promise<void> {
+  const { code, tenant } = params;
+  const refsToDelete: ReturnType<typeof doc>[] = [];
+
+  try {
+    // 1. Periods & chunks
+    const periodsSnap = await getDocs(
+      query(
+        collection(db, `tenants/${tenant.tenantId}/periods`),
+        where('tenantId', '==', tenant.tenantId),
+        limit(60)
+      )
+    );
+    for (const pDoc of periodsSnap.docs) {
+      const chunksSnap = await getDocs(
+        query(
+          collection(db, `tenants/${tenant.tenantId}/periods/${pDoc.id}/chunks`),
+          where('tenantId', '==', tenant.tenantId),
+          where('periodId', '==', pDoc.id),
+          limit(50)
+        )
+      );
+      for (const chDoc of chunksSnap.docs) {
+        refsToDelete.push(chDoc.ref);
+      }
+      refsToDelete.push(pDoc.ref);
+    }
+
+    // 2. Members & userMemberships
+    const membersSnap = await getDocs(
+      query(
+        collection(db, `tenants/${tenant.tenantId}/members`),
+        where('tenantId', '==', tenant.tenantId),
+        limit(100)
+      )
+    );
+    for (const mDoc of membersSnap.docs) {
+      refsToDelete.push(mDoc.ref);
+      refsToDelete.push(doc(db, 'userMemberships', mDoc.id));
+    }
+
+    // 3. Treasurer invites
+    const invitesSnap = await getDocs(
+      query(
+        collection(db, 'treasurerInvites'),
+        where('tenantId', '==', tenant.tenantId),
+        limit(100)
+      )
+    );
+    for (const invDoc of invitesSnap.docs) {
+      refsToDelete.push(invDoc.ref);
+    }
+
+    // 4. Public villager snapshot & chunks
+    try {
+      const pubChunksSnap = await getDocs(
+        query(
+          collection(db, `publicTenants/${tenant.slug}/chunks`),
+          where('slug', '==', tenant.slug),
+          limit(30)
+        )
+      );
+      for (const chDoc of pubChunksSnap.docs) {
+        refsToDelete.push(chDoc.ref);
+      }
+    } catch {
+      // ignore if public snapshot doesn't exist
+    }
+    refsToDelete.push(doc(db, 'publicTenants', tenant.slug));
+
+    // 5. Tenant, activation code, and seller private note
+    refsToDelete.push(doc(db, 'tenants', tenant.tenantId));
+    refsToDelete.push(doc(db, 'activationCodes', code));
+    refsToDelete.push(doc(db, 'sellerNotes', code));
+
+    // Commit deletes in safe batches (max 400 ops each)
+    const BATCH_LIMIT = 400;
+    for (let i = 0; i < refsToDelete.length; i += BATCH_LIMIT) {
+      const batch = writeBatch(db);
+      for (const ref of refsToDelete.slice(i, i + BATCH_LIMIT)) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `tenants/${tenant.tenantId}`);
   }
 }
 

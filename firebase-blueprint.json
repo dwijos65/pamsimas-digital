@@ -132,6 +132,45 @@
       },
       "required": ["code", "note", "createdByUid", "createdAt", "updatedAt"]
     },
+    "SellerSecurity": {
+      "title": "SellerSecurity",
+      "description": "Seller-only salted PBKDF2 passcode hash and temporary lockout state for the Seller Panel gate.",
+      "type": "object",
+      "properties": {
+        "salt": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128,
+          "description": "Random hex salt for PBKDF2-SHA256 passcode hashing."
+        },
+        "hash": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 128,
+          "description": "PBKDF2-SHA256 derived passcode hash."
+        },
+        "failedAttempts": {
+          "type": "number",
+          "description": "Consecutive failed passcode attempts (max 5 before lockout)."
+        },
+        "lockedUntilMs": {
+          "type": "number",
+          "description": "Unix epoch ms until which the Seller passcode gate is locked."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the Seller who last updated this security record."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["salt", "hash", "failedAttempts", "lockedUntilMs", "updatedByUid", "updatedAt"]
+    },
     "Tenant": {
       "title": "Tenant",
       "description": "Isolated cloud workspace belonging to a single buyer (village/RW water utility).",
@@ -505,6 +544,10 @@
     "/sellerNotes/{codeKey}": {
       "schema": { "$ref": "#/entities/SellerNote" },
       "description": "Private Seller notes for each issued activation code."
+    },
+    "/sellerSecurity/{docId}": {
+      "schema": { "$ref": "#/entities/SellerSecurity" },
+      "description": "Seller-only passcode hash and lockout state for the Seller Panel gate."
     },
     "/tenants/{tenantId}": {
       "schema": { "$ref": "#/entities/Tenant" },

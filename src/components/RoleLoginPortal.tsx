@@ -177,7 +177,7 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
   // Track which card triggered submit so global roleError shows only on that card
   const [lastSubmitRole, setLastSubmitRole] = useState<'admin' | 'treasurer' | null>(null);
 
-  // Support deep links ?aktivasi=CODE, ?bendahara=CODE, and ?login=bendahara
+  // Support deep links ?aktivasi=CODE, ?bendahara=CODE, and shared ?login=staff
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const treasurerParam = initialTreasurerCode || params.get('bendahara') || '';
@@ -202,8 +202,10 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
         return;
       }
     }
-    if (initialShowTreasurerLogin || params.get('login')?.toLowerCase() === 'bendahara') {
-      setShowTreasurerMode(true);
+    const loginParam = params.get('login')?.toLowerCase();
+    if (initialShowTreasurerLogin || loginParam === 'bendahara' || loginParam === 'staff' || loginParam === 'admin') {
+      // Keep both Admin and Bendahara cards visible together on the shared staff link
+      setShowTreasurerMode(false);
       setTreasurerSubMode('login');
       setShowResetForm(false);
       setResetError(null);
@@ -480,22 +482,22 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
       : null);
 
   return (
-    <div className="min-h-[100dvh] w-full bg-slate-100 sm:flex sm:items-center sm:justify-center sm:p-4">
+    <div className="min-h-[100dvh] w-full bg-[#f4f6fa] sm:flex sm:items-center sm:justify-center sm:p-4">
       {/* 9:16 Mobile Screen Container */}
-      <div className="mx-auto flex min-h-[100dvh] w-full max-w-[430px] flex-col justify-between bg-white px-5 py-4 sm:min-h-0 sm:h-[min(780px,calc(100dvh-2rem))] sm:w-auto sm:max-w-none sm:aspect-[9/16] sm:rounded-3xl sm:border sm:border-slate-200 sm:shadow-sm">
+      <div className="mx-auto flex min-h-[100dvh] w-full max-w-[430px] flex-col justify-between bg-[#f4f6fa] px-4 py-4 sm:min-h-0 sm:h-[min(780px,calc(100dvh-2rem))] sm:w-auto sm:max-w-none sm:aspect-[9/16] sm:rounded-[28px] sm:border sm:border-slate-200/90 sm:bg-white sm:px-5 sm:shadow-[0_12px_36px_-12px_rgba(15,23,42,0.12)]">
         {/* Compact Brand Header */}
-        <header className="flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <header className="flex items-center justify-between gap-3 shrink-0 pb-1">
+          <div className="flex items-center gap-3 min-w-0">
             <img
               src="/assets/aistudio/IMG-20261217-WA6330_687e64de.jpg"
               alt="Ikon PAMSIMAS Digital"
-              className="h-10 w-10 shrink-0 rounded-xl object-cover object-top"
+              className="h-10 w-10 shrink-0 rounded-xl object-cover object-top ring-1 ring-slate-200/80 shadow-2xs"
             />
             <div className="min-w-0">
-              <h1 className="text-base font-extrabold tracking-tight text-slate-900 truncate">
-                PAMSIMAS DIGITAL
+              <h1 className="text-[15px] font-extrabold tracking-tight text-slate-900 truncate">
+                PAMSIMAS <span className="text-blue-700">DIGITAL</span>
               </h1>
-              <p className="text-xs text-slate-500 truncate">
+              <p className="text-xs font-medium text-slate-500 truncate">
                 {isVillageCustomerOnly
                   ? villageDisplayName || 'Cek tagihan air'
                   : 'Panel Admin & Bendahara'}
@@ -506,23 +508,23 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
           <button
             type="button"
             onClick={onOpenGuide}
-            className="min-h-[44px] px-2 text-xs font-semibold text-slate-500 hover:text-blue-700 transition-colors whitespace-nowrap shrink-0"
+            className="min-h-[40px] rounded-lg px-2.5 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-blue-700 transition-colors whitespace-nowrap shrink-0"
           >
             Panduan
           </button>
         </header>
 
         {/* Main Portal Area */}
-        <main className="my-auto flex flex-col gap-3 overflow-y-auto py-3">
+        <main className="my-auto flex flex-col gap-3.5 overflow-y-auto ft-scroll py-2.5">
           {/* Customer-only view (?desa=nama-desa) */}
           {showCustomerCard && (
-            <section className="rounded-2xl border border-blue-200 bg-blue-50/40 p-4">
+            <section className="ft-card p-5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-700 text-white">
-                    <User className="h-4 w-4" />
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-200/80">
+                    <User className="h-4.5 w-4.5" />
                   </div>
-                  <h2 className="text-base font-bold text-slate-900">Cek Tagihan Pelanggan</h2>
+                  <h2 className="text-base font-bold tracking-tight text-slate-900">Cek Tagihan Pelanggan</h2>
                 </div>
               </div>
 
@@ -581,7 +583,7 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                 <button
                   type="submit"
                   disabled={isCustomerLoading}
-                  className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-sm font-bold text-white transition-colors hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-60 whitespace-nowrap"
+                  className="ft-btn-press inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-sm font-bold text-white shadow-xs hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-60 whitespace-nowrap"
                 >
                   <Search className="h-4 w-4" />
                   <span>{isCustomerLoading ? 'Membuka...' : 'Cek Tagihan'}</span>
@@ -592,17 +594,17 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
 
           {/* Card 1 (Main URL): Admin */}
           {showAdminCard && (
-            <section className="rounded-2xl border border-slate-200 bg-white p-4">
+            <section className="ft-card p-4 sm:p-5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white shadow-2xs">
                     {adminMode === 'activate' ? (
                       <TicketCheck className="h-4 w-4" />
                     ) : (
                       <ShieldCheck className="h-4 w-4" />
                     )}
                   </div>
-                  <h2 className="text-base font-bold text-slate-900">Admin</h2>
+                  <h2 className="text-base font-bold tracking-tight text-slate-900">Admin</h2>
                 </div>
 
                 {!shouldHideTopModeSwitcher && (
@@ -795,7 +797,7 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                     <button
                       type="submit"
                       disabled={isPasscodeLoading}
-                      className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 text-sm font-bold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:opacity-60 whitespace-nowrap"
+                      className="ft-btn-press inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 text-sm font-bold text-white shadow-xs hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:opacity-60 whitespace-nowrap"
                     >
                       <ShieldCheck className="h-4 w-4" />
                       <span>
@@ -964,13 +966,13 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
 
           {/* Card 2 (Main URL & focused Bendahara mode): Bendahara */}
           {showTreasurerCard && (
-            <section className="rounded-2xl border border-emerald-200 bg-emerald-50/30 p-4">
+            <section className="ft-card p-4 sm:p-5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-700 text-white">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200/80">
                     <TicketCheck className="h-4 w-4" />
                   </div>
-                  <h2 className="text-base font-bold text-slate-900">Bendahara</h2>
+                  <h2 className="text-base font-bold tracking-tight text-slate-900">Bendahara</h2>
                 </div>
                 {!shouldHideTreasurerModeSwitcher && (
                   <div className="grid grid-cols-2 rounded-lg bg-slate-100 p-0.5 text-[11px] font-semibold">
@@ -1221,7 +1223,7 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                   <button
                     type="submit"
                     disabled={isTreasurerBusy}
-                    className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-60 whitespace-nowrap"
+                    className="ft-btn-press inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 text-sm font-bold text-white shadow-xs hover:bg-emerald-800 disabled:opacity-60 whitespace-nowrap"
                   >
                     <TicketCheck className="h-4 w-4" />
                     <span>
@@ -1275,16 +1277,12 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
           )}
         </main>
 
-        {/* Quiet Bottom Line: Panel Penjual only on Main URL (hidden on ?desa= customer URL) */}
+        {/* Subtle credit only (Seller Panel uses its own dedicated main link /) */}
         {!isVillageCustomerOnly && (
           <footer className="flex items-center justify-end gap-2 text-xs text-slate-400 shrink-0">
-            <button
-              type="button"
-              onClick={onOpenSellerPanel}
-              className="inline-flex min-h-[44px] items-center rounded-lg px-2 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-blue-700 transition-colors whitespace-nowrap shrink-0"
-            >
-              Panel Penjual
-            </button>
+            <span className="inline-flex items-center px-1.5 py-2 text-[11px] font-normal text-slate-400 whitespace-nowrap shrink-0">
+              by : dwijos
+            </span>
           </footer>
         )}
       </div>

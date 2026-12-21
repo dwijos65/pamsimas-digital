@@ -23,7 +23,6 @@ import {
   Plus,
   Printer,
   Search,
-  ShieldCheck,
   SlidersHorizontal,
   Trash2,
   Upload,
@@ -74,10 +73,12 @@ import {
   subscribeGoogleAuthState,
 } from '../services/googleAuth';
 import {
+  fetchPublicTenantHeader,
   publishTenantPublicBills,
   sanitizeOrganizationProfile,
   type TenantProfile,
 } from '../services/tenantCloud';
+import { getShareableBaseUrl } from '../services/authErrorHelper';
 import { AdminAccessModal } from './AdminAccessModal';
 import { ConfirmModal } from './ConfirmModal';
 import { FieldModePage } from './FieldModePage';
@@ -202,7 +203,21 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   useEffect(() => {
     setLinkedSheet(loadLinkedGoogleSheet(tenant?.tenantId));
     setPublishedVillagerUrl(null);
-  }, [tenant?.tenantId]);
+    if (!tenant?.slug) return;
+    let cancelled = false;
+    fetchPublicTenantHeader(tenant.slug)
+      .then((hdr) => {
+        if (cancelled || !hdr) return;
+        const base = getShareableBaseUrl();
+        setPublishedVillagerUrl(`${base}?desa=${encodeURIComponent(tenant.slug)}`);
+      })
+      .catch(() => {
+        // leave null until Admin clicks Publish
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tenant?.tenantId, tenant?.slug]);
 
   useEffect(() => {
     const unsubscribe = subscribeGoogleAuthState(({ user, accessToken }) => {
@@ -810,7 +825,8 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
           workbook,
           computedRows,
         });
-        setPublishedVillagerUrl(res.villagerUrl);
+        const shareUrl = `${getShareableBaseUrl()}?desa=${encodeURIComponent(res.slug)}`;
+        setPublishedVillagerUrl(shareUrl);
         setStatusBanner({
           type: 'success',
           text: `Data ${res.totalCustomers} pelanggan ${tenant.name} berhasil dibagikan ke cloud. Bagikan link khusus warga di bawah ini ke grup WhatsApp RT/RW.`,
@@ -1354,12 +1370,12 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="add-customer-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 backdrop-blur-xs sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-3 backdrop-blur-xs sm:p-4"
     >
-      <div className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+      <div className="ft-modal flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden">
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-700 text-white">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-200/80">
               <UserPlus className="h-4 w-4" />
             </div>
             <div>
@@ -1521,12 +1537,12 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="org-profile-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 backdrop-blur-xs sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-3 backdrop-blur-xs sm:p-4"
     >
-      <div className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+      <div className="ft-modal flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden">
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-800 ring-1 ring-inset ring-slate-200">
               <Building2 className="h-4 w-4" />
             </div>
             <div>
@@ -1722,10 +1738,9 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
               <button
                 type="button"
                 onClick={onOpenSellerPanel}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap shrink-0"
+                className="inline-flex items-center rounded px-2 py-1 text-[11px] font-normal text-slate-400 hover:text-slate-600 transition-colors whitespace-nowrap shrink-0"
               >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                <span>Panel Penjual</span>
+                by : dwijos
               </button>
             )}
             <button
@@ -1756,7 +1771,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
         )}
 
         {/* Clean 4-Button Start Screen */}
-        <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-8">
+        <div className="mt-6 ft-card p-5 sm:p-8">
           <div>
             <h1 className="text-lg font-bold text-slate-900 sm:text-xl">
               Mulai Ruang Kerja {tenant?.name ? `· ${tenant.name}` : ''}
@@ -1964,26 +1979,42 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
               )}
             </div>
             {tenant && (
-              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                <span>Wilayah: {activeOrgProfile.name || tenant.name}</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono-num">?desa={tenant.slug}</span>
-                <span aria-hidden="true">·</span>
-                <span
-                  className={
-                    cloudSyncState === 'error'
-                      ? 'font-semibold text-red-700'
-                      : cloudSyncState === 'saving'
-                      ? 'font-medium text-blue-700'
-                      : 'font-medium text-emerald-700'
-                  }
-                >
-                  {cloudSyncState === 'saving'
-                    ? 'Menyimpan ke cloud...'
-                    : cloudSyncState === 'error'
-                    ? cloudSyncError || 'Gagal simpan ke cloud'
-                    : 'Tersimpan otomatis di Cloud'}
-                </span>
+              <div className="mt-1.5 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                  <span>Wilayah: {activeOrgProfile.name || tenant.name}</span>
+                  <span aria-hidden="true">·</span>
+                  <span
+                    className={
+                      cloudSyncState === 'error'
+                        ? 'font-semibold text-red-700'
+                        : cloudSyncState === 'saving'
+                        ? 'font-medium text-blue-700'
+                        : 'font-medium text-emerald-700'
+                    }
+                  >
+                    {cloudSyncState === 'saving'
+                      ? 'Menyimpan ke cloud...'
+                      : cloudSyncState === 'error'
+                      ? cloudSyncError || 'Gagal simpan ke cloud'
+                      : 'Tersimpan otomatis di Cloud'}
+                  </span>
+                </div>
+                {publishedVillagerUrl && (
+                  <div className="inline-flex max-w-full flex-wrap items-center gap-2 rounded-lg border border-blue-200/80 bg-blue-50/70 px-2.5 py-1 text-[11px] text-blue-900">
+                    <Globe className="h-3 w-3 shrink-0 text-blue-700" />
+                    <span className="font-semibold shrink-0">Link Pelanggan:</span>
+                    <span className="font-mono-num truncate max-w-[220px] sm:max-w-xs">
+                      {publishedVillagerUrl}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyVillagerUrl(publishedVillagerUrl)}
+                      className="font-bold text-blue-700 hover:underline whitespace-nowrap shrink-0"
+                    >
+                      {copiedVillagerUrl ? 'Disalin' : 'Salin'}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -2111,10 +2142,9 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                   <button
                     type="button"
                     onClick={onOpenSellerPanel}
-                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-[11px] sm:text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
+                    className="inline-flex h-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-normal text-slate-400 hover:text-slate-600 transition-colors whitespace-nowrap"
                   >
-                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                    <span>Panel Penjual</span>
+                    by : dwijos
                   </button>
                 ) : (
                   <button
@@ -2234,7 +2264,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       )}
 
       {/* 4-Column Summary KPI Strip */}
-      <div className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 lg:grid-cols-4">
+      <div className="mt-4 ft-metric-strip grid grid-cols-2 lg:grid-cols-4">
         <div className="bg-white p-4">
           <p className="text-xs font-medium text-slate-500">Total Pelanggan</p>
           <p className="font-mono-num mt-1 text-2xl font-bold text-slate-900">
@@ -2268,7 +2298,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       </div>
 
       {/* Controls: Search, Filter, Actions */}
-      <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
+      <div className="mt-4 ft-card p-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           {/* Search + Filters */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -3365,9 +3395,9 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label="Edit Data Pelanggan"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 backdrop-blur-xs sm:p-4"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-3 backdrop-blur-xs sm:p-4"
           >
-            <div className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+            <div className="ft-modal flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden">
               <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 sm:px-6 sm:py-4">
                 <div>
                   <h2 className="text-base font-bold text-slate-900 sm:text-lg">

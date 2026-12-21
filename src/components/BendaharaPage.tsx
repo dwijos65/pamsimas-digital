@@ -548,11 +548,11 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
   return (
     <div className="mx-auto max-w-[1440px] px-4 py-5 sm:px-6 space-y-5">
       {/* Header & Primary Controls */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+      <section className="ft-card p-4 sm:p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-700 text-white">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-200/80">
                 <Wallet className="h-5 w-5" />
               </div>
               <div className="min-w-0">
@@ -656,8 +656,8 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
       </section>
 
       {/* 4-KPI Summary Strip */}
-      <section className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
+      <section className="ft-metric-strip grid grid-cols-2 lg:grid-cols-4">
+        <div className="bg-white p-3.5 sm:p-4">
           <p className="text-xs font-medium text-slate-500">Saldo Awal</p>
           <p className="mt-1.5 font-mono-num text-[15px] min-[400px]:text-base sm:text-xl font-extrabold text-slate-900 leading-tight whitespace-nowrap">
             {formatRupiah(summary.openingBalance)}
@@ -667,7 +667,7 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
+        <div className="bg-white p-3.5 sm:p-4">
           <p className="text-xs font-medium text-slate-500">Total Pemasukan</p>
           <p className="mt-1.5 font-mono-num text-[15px] min-[400px]:text-base sm:text-xl font-extrabold text-emerald-700 leading-tight whitespace-nowrap">
             {formatRupiah(summary.totalIncome)}
@@ -677,7 +677,7 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
+        <div className="bg-white p-3.5 sm:p-4">
           <p className="text-xs font-medium text-slate-500">Total Pengeluaran</p>
           <p className="mt-1.5 font-mono-num text-[15px] min-[400px]:text-base sm:text-xl font-extrabold text-red-700 leading-tight whitespace-nowrap">
             {formatRupiah(summary.totalExpense)}
@@ -687,20 +687,20 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
-          <p className="text-xs font-medium text-slate-500">Saldo Akhir</p>
+        <div className="bg-blue-50/40 p-3.5 sm:p-4">
+          <p className="text-xs font-medium text-blue-800">Saldo Akhir</p>
           <p className="mt-1.5 font-mono-num text-[15px] min-[400px]:text-base sm:text-xl font-extrabold text-blue-700 leading-tight whitespace-nowrap">
             {formatRupiah(summary.closingBalance)}
           </p>
-          <p className="mt-1 text-[11px] text-slate-400">
+          <p className="mt-1 text-[11px] text-slate-500">
             Piutang belum lunas: {unpaidRows.length} ({formatRupiah(unpaidTotal)})
           </p>
         </div>
       </section>
 
       {/* Main Tabbed Surface */}
-      <section className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
-        <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 pt-3 sm:px-5">
+      <section className="ft-card overflow-hidden">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-3 pt-3 sm:px-5">
           <div className="flex min-w-0 items-center gap-3 sm:gap-5 overflow-x-auto text-[11px] sm:text-sm font-semibold">
             {(
               [
@@ -1394,12 +1394,12 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
 
       {/* Modal: Add / Edit Cash Entry */}
       {showEntryModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-3 backdrop-blur-xs sm:p-4">
           <form
             onSubmit={handleSubmitEntry}
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-xl overflow-hidden"
+            className="ft-modal w-full max-w-md overflow-hidden"
           >
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
               <h2 className="text-sm font-bold text-slate-900">
                 {editingEntry
                   ? `Edit Transaksi ${editingEntry.receiptNo}`
@@ -1528,12 +1528,12 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
 
       {/* Modal: Void Confirmation */}
       {voidTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-3 backdrop-blur-xs sm:p-4">
           <form
             onSubmit={handleConfirmVoid}
-            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white shadow-xl overflow-hidden"
+            className="ft-modal w-full max-w-sm overflow-hidden"
           >
-            <div className="border-b border-slate-200 px-5 py-3.5">
+            <div className="border-b border-slate-100 px-5 py-3.5">
               <h2 className="text-sm font-bold text-slate-900">
                 Batalkan Transaksi {voidTarget.receiptNo}
               </h2>
@@ -1577,12 +1577,12 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
 
       {/* Modal: Opening Balance */}
       {showBalanceModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-3 backdrop-blur-xs sm:p-4">
           <form
             onSubmit={handleSaveOpeningBalance}
-            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white shadow-xl overflow-hidden"
+            className="ft-modal w-full max-w-sm overflow-hidden"
           >
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
               <h2 className="text-sm font-bold text-slate-900">Pengaturan Saldo Awal</h2>
               <button
                 type="button"
@@ -1641,9 +1641,9 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
 
       {/* Modal: WA Overdue Reminder */}
       {reminderRow && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-xl overflow-hidden">
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-3 backdrop-blur-xs sm:p-4">
+          <div className="ft-modal w-full max-w-md overflow-hidden">
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
               <div>
                 <h2 className="text-sm font-bold text-slate-900">
                   Pengingat Tagihan WA

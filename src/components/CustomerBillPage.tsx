@@ -545,19 +545,19 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
   };
 
   return (
-    <div className="mx-auto max-w-3xl px-3 py-5 sm:px-6 sm:py-12">
+    <div className="mx-auto max-w-3xl px-3.5 py-5 sm:px-6 sm:py-10">
       {/* Main Simple Villager Search Card */}
       {!billResult && (
-        <section className="no-print rounded-2xl border border-blue-200 bg-white p-4 shadow-sm sm:p-8">
+        <section className="no-print ft-card p-5 sm:p-8">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3.5">
             <img
               src="/assets/aistudio/IMG-20261217-WA6330_687e64de.jpg"
               alt="Ikon PAMSIMAS Digital"
-              className="h-12 w-12 shrink-0 rounded-xl object-cover object-top"
+              className="h-12 w-12 shrink-0 rounded-2xl object-cover object-top ring-1 ring-slate-200/80 shadow-2xs"
             />
             <div>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+              <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">
                 Cek Tagihan Air
               </h1>
             </div>
@@ -673,13 +673,13 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
                     : 'Ketik Nama (mis. Budi) atau No Meter (mis. 001)...'
                 }
                 autoComplete="off"
-                className="h-14 w-full rounded-xl border-2 border-slate-300 bg-slate-50 pl-12 pr-4 text-lg font-semibold text-slate-900 placeholder:text-base placeholder:font-normal placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
+                className="h-13 w-full rounded-xl border border-slate-300 bg-[#f8fafc] pl-12 pr-4 text-base sm:text-lg font-semibold text-slate-900 placeholder:text-sm sm:placeholder:text-base placeholder:font-normal placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-600/10 focus:outline-none"
               />
 
               {/* Live Autocomplete Suggestions Dropdown */}
               {showSuggestions && suggestions.length > 0 && (
-                <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 overflow-hidden rounded-xl border border-blue-200 bg-white shadow-lg">
-                  <div className="border-b border-slate-100 bg-slate-50 px-3.5 py-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_12px_32px_-8px_rgba(15,23,42,0.16)]">
+                  <div className="border-b border-slate-100 bg-slate-50/80 px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                     Pilih Pelanggan yang Cocok
                   </div>
                   <ul className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
@@ -728,9 +728,9 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
             <button
               type="submit"
               disabled={isSearching}
-              className="inline-flex h-14 items-center justify-center gap-2 rounded-xl bg-blue-700 px-7 text-base font-bold text-white transition-colors hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-60 whitespace-nowrap shrink-0"
+              className="ft-btn-press inline-flex h-13 items-center justify-center gap-2 rounded-xl bg-blue-700 px-6 text-sm sm:text-base font-bold text-white shadow-xs hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:opacity-60 whitespace-nowrap shrink-0"
             >
-              <Search className="h-5 w-5" />
+              <Search className="h-4.5 w-4.5" />
               <span>
                 {isSearching
                   ? 'Mencari...'
@@ -871,7 +871,7 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
       {!billResult && matchResults.length > 1 && (
         <section
           aria-live="polite"
-          className="no-print mt-6 rounded-2xl border border-blue-200 bg-white p-6 shadow-sm"
+          className="no-print mt-5 ft-card p-5 sm:p-6"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
             <div>
@@ -940,7 +940,7 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
       {billResult && (
         <section
           aria-live="polite"
-          className="rounded-2xl border border-blue-200 bg-white p-4 shadow-sm sm:p-8"
+          className="ft-card p-5 sm:p-8"
         >
           {/* Header & Status */}
           <div className="flex flex-col gap-3 border-b border-slate-200 pb-4 sm:flex-row sm:items-start sm:justify-between sm:gap-4 sm:pb-5">
@@ -976,19 +976,19 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
           </div>
 
           {/* Step-by-Step Simple Reading Breakdown */}
-          <div className="mt-4 grid grid-cols-3 gap-2 sm:mt-6 sm:gap-4">
-            <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-2.5 sm:p-4">
-              <p className="truncate text-[11px] font-medium text-slate-600 sm:text-sm">
+          <div className="mt-5 ft-metric-strip grid grid-cols-3">
+            <div className="min-w-0 bg-white p-3 sm:p-4">
+              <p className="truncate text-[11px] font-medium text-slate-500 sm:text-xs">
                 Meter Awal
               </p>
               <p className="font-mono-num mt-1 text-lg font-bold leading-tight text-slate-900 sm:text-2xl">
                 {formatNumber(billResult.meterAwal)}{' '}
-                <span className="text-[11px] font-normal text-slate-500 sm:text-sm">m³</span>
+                <span className="text-[11px] font-normal text-slate-400 sm:text-sm">m³</span>
               </p>
             </div>
 
-            <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-2.5 sm:p-4">
-              <p className="truncate text-[11px] font-medium text-slate-600 sm:text-sm">
+            <div className="min-w-0 bg-white p-3 sm:p-4">
+              <p className="truncate text-[11px] font-medium text-slate-500 sm:text-xs">
                 Meter Akhir
               </p>
               <p className="font-mono-num mt-1 text-lg font-bold leading-tight text-slate-900 sm:text-2xl">
@@ -999,19 +999,19 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
                 ) : (
                   <>
                     {formatNumber(billResult.meterAkhir)}{' '}
-                    <span className="text-[11px] font-normal text-slate-500 sm:text-sm">m³</span>
+                    <span className="text-[11px] font-normal text-slate-400 sm:text-sm">m³</span>
                   </>
                 )}
               </p>
             </div>
 
-            <div className="min-w-0 rounded-xl border border-blue-200 bg-blue-50 p-2.5 sm:p-4">
-              <p className="truncate text-[11px] font-medium text-blue-900 sm:text-sm">
+            <div className="min-w-0 bg-blue-50/70 p-3 sm:p-4">
+              <p className="truncate text-[11px] font-medium text-blue-800 sm:text-xs">
                 Pemakaian Air
               </p>
-              <p className="font-mono-num mt-1 text-lg font-bold leading-tight text-blue-800 sm:text-2xl">
+              <p className="font-mono-num mt-1 text-lg font-bold leading-tight text-blue-700 sm:text-2xl">
                 {formatNumber(billResult.pemakaian)}{' '}
-                <span className="text-[11px] font-normal text-blue-700 sm:text-sm">m³</span>
+                <span className="text-[11px] font-normal text-blue-600 sm:text-sm">m³</span>
               </p>
             </div>
           </div>
@@ -1107,19 +1107,19 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
           })()}
 
           {/* Total Tagihan Hero Box */}
-          <div className="mt-6 rounded-xl bg-blue-700 p-6 text-white">
+          <div className="mt-6 rounded-2xl bg-slate-900 p-5 sm:p-6 text-white shadow-xs">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <p className="text-sm font-medium text-blue-100">
+                <p className="text-sm font-medium text-slate-300">
                   Total Tagihan Air yang Harus Dibayar
                 </p>
                 {billResult.meterAkhir === null && (
-                  <p className="mt-1 text-xs text-blue-100">
+                  <p className="mt-1 text-xs text-slate-400">
                     Meter akhir bulan ini belum diinput oleh petugas pencatat.
                   </p>
                 )}
               </div>
-              <p className="font-mono-num text-3xl font-extrabold tracking-tight sm:text-4xl">
+              <p className="font-mono-num text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
                 {formatRupiah(billResult.tagihan)}
               </p>
             </div>
@@ -1175,7 +1175,7 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
                     resolvedOrgProfile
                   );
                 }}
-                className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
+                className="ft-btn-press inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-bold text-white shadow-xs hover:bg-blue-800 whitespace-nowrap shrink-0"
               >
                 <Download className="h-4 w-4" />
                 <span>Download Struk</span>

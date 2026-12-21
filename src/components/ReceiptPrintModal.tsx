@@ -84,16 +84,16 @@ export const ReceiptPrintModal: React.FC<ReceiptPrintModalProps> = ({
 
   const modalContent = (
     <div
-      className="receipt-print-portal fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/60 p-4 backdrop-blur-[1px]"
+      className="receipt-print-portal fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/50 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="receipt-modal-title"
     >
-      <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white shadow-xl print:max-w-none print:border-none print:shadow-none">
+      <div className="ft-modal w-full max-w-2xl print:max-w-none print:border-none print:shadow-none">
         {/* Top Modal Controls (Hidden when printing) */}
-        <div className="no-print flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+        <div className="no-print flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-700 text-white">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-200/80">
               <Receipt className="h-5 w-5" />
             </div>
             <div>

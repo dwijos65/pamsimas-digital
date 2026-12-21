@@ -97,6 +97,17 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidSellerSecurity(data) {
+      return data.keys().hasAll(['salt', 'hash', 'failedAttempts', 'lockedUntilMs', 'updatedByUid', 'updatedAt']) &&
+        data.keys().hasOnly(['salt', 'hash', 'failedAttempts', 'lockedUntilMs', 'updatedByUid', 'updatedAt']) &&
+        data.salt is string && data.salt.size() >= 16 && data.salt.size() <= 128 &&
+        data.hash is string && data.hash.size() >= 32 && data.hash.size() <= 128 &&
+        data.failedAttempts is number && data.failedAttempts >= 0 && data.failedAttempts <= 5 &&
+        data.lockedUntilMs is number && data.lockedUntilMs >= 0 &&
+        isValidId(data.updatedByUid) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     function isValidTenant(data) {
       return data.keys().hasAll([
           'tenantId', 'name', 'slug', 'ownerUid', 'ownerEmail',
@@ -412,6 +423,26 @@ service cloud.firestore {
       allow delete: if isSeller() && isValidCodeKey(codeKey);
     }
 
+    // Seller Panel Passcode Security Config (strictly Seller-only)
+    match /sellerSecurity/{docId} {
+      allow get: if isSeller() && docId == 'passcode';
+      allow list: if false;
+      allow create: if isSeller() &&
+        docId == 'passcode' &&
+        isValidSellerSecurity(incoming()) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isSeller() &&
+        docId == 'passcode' &&
+        isValidSellerSecurity(incoming()) &&
+        incoming().salt == existing().salt &&
+        incoming().hash == existing().hash &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['failedAttempts', 'lockedUntilMs', 'updatedByUid', 'updatedAt']);
+      allow delete: if false;
+    }
+
     // Treasurer One-Time Invite Codes
     match /treasurerInvites/{codeKey} {
       allow get: if isValidCodeKey(codeKey);
@@ -637,10 +668,12 @@ service cloud.firestore {
         allow delete: if isValidId(tenantId) && isValidId(uid) && isActiveTenantOwner(tenantId);
       }
 
-      // Cash Book Settings (strictly Treasurer-only; blocked from Admin/owner and Seller)
+      // Cash Book Settings (writes Treasurer-only; read-only allowed for Seller backup; Admin/owner blocked)
       match /cashConfig/{configId} {
-        allow get: if isValidId(tenantId) && isValidId(configId) && isActiveTenantTreasurer(tenantId);
-        allow list: if isActiveTenantTreasurer(tenantId) && resource.data.tenantId == tenantId;
+        allow get: if isValidId(tenantId) && isValidId(configId) && (
+          isActiveTenantTreasurer(tenantId) || isSeller()
+        );
+        allow list: if (isActiveTenantTreasurer(tenantId) || isSeller()) && resource.data.tenantId == tenantId;
         allow create: if isValidId(tenantId) && isValidId(configId) &&
           isValidCashConfig(incoming()) &&
           incoming().tenantId == tenantId &&
@@ -657,10 +690,12 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // Cash Book Daily Entries (private, strictly Treasurer-only; blocked from Admin/owner and Seller)
+      // Cash Book Daily Entries (writes/deletes Treasurer-only; read-only allowed for Seller backup; Admin/owner blocked)
       match /cashEntries/{entryId} {
-        allow get: if isValidId(tenantId) && isValidId(entryId) && isActiveTenantTreasurer(tenantId);
-        allow list: if isActiveTenantTreasurer(tenantId) && resource.data.tenantId == tenantId;
+        allow get: if isValidId(tenantId) && isValidId(entryId) && (
+          isActiveTenantTreasurer(tenantId) || isSeller()
+        );
+        allow list: if (isActiveTenantTreasurer(tenantId) || isSeller()) && resource.data.tenantId == tenantId;
         allow create: if isValidId(tenantId) && isValidId(entryId) &&
           isValidCashEntry(incoming()) &&
           incoming().tenantId == tenantId &&
@@ -726,13 +761,19 @@ service cloud.firestore {
       allow delete: if isSeller() && isValidSlug(tenantSlug);
 
       match /chunks/{chunkId} {
-        allow get: if isValidSlug(tenantSlug) && isValidId(chunkId) &&
-          exists(/databases/$(database)/documents/publicTenants/$(tenantSlug)) &&
-          get(/databases/$(database)/documents/publicTenants/$(tenantSlug)).data.status == 'active';
-        allow list: if isValidSlug(tenantSlug) &&
-          exists(/databases/$(database)/documents/publicTenants/$(tenantSlug)) &&
-          get(/databases/$(database)/documents/publicTenants/$(tenantSlug)).data.status == 'active' &&
-          resource.data.slug == tenantSlug;
+        allow get: if isValidSlug(tenantSlug) && isValidId(chunkId) && (
+          isSeller() || (
+            exists(/databases/$(database)/documents/publicTenants/$(tenantSlug)) &&
+            get(/databases/$(database)/documents/publicTenants/$(tenantSlug)).data.status == 'active'
+          )
+        );
+        allow list: if isValidSlug(tenantSlug) && (
+          isSeller() || (
+            exists(/databases/$(database)/documents/publicTenants/$(tenantSlug)) &&
+            get(/databases/$(database)/documents/publicTenants/$(tenantSlug)).data.status == 'active' &&
+            resource.data.slug == tenantSlug
+          )
+        );
 
         allow create: if isSignedIn() &&
           isValidSlug(tenantSlug) &&

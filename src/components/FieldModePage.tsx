@@ -276,7 +276,7 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
   if (rows.length === 0) {
     return (
       <div className="mx-auto max-w-lg px-4 py-10">
-        <div className="rounded-2xl border border-blue-200 bg-white p-6 text-center shadow-sm">
+        <div className="ft-card p-6 text-center">
           <p className="text-lg font-bold text-slate-900">
             Belum Ada Data Pelanggan
           </p>
@@ -286,7 +286,7 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
           <button
             type="button"
             onClick={onSwitchToOffice}
-            className="mt-5 inline-flex items-center justify-center rounded-xl bg-blue-700 px-5 py-3 text-sm font-bold text-white hover:bg-blue-800"
+            className="ft-btn-press mt-5 inline-flex items-center justify-center rounded-xl bg-blue-700 px-5 py-3 text-sm font-bold text-white shadow-xs hover:bg-blue-800"
           >
             Buka Mode Kantor / Admin Excel
           </button>
@@ -355,7 +355,7 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
             onChange={(e) => setListSearch(e.target.value)}
             placeholder="Cari nama pelanggan..."
             aria-label="Cari nama pelanggan"
-            className="h-12 w-full rounded-2xl border border-slate-300 bg-white pl-11 pr-10 text-sm text-slate-900 placeholder:text-slate-400 shadow-2xs focus:border-blue-600 focus:outline-none"
+            className="h-11 w-full rounded-xl border border-slate-200/90 bg-white pl-11 pr-10 text-sm text-slate-900 placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 focus:outline-none"
           />
           {listSearch && (
             <button
@@ -426,7 +426,7 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
             )}
           </div>
         ) : (
-          <div className="mt-3 space-y-3">
+          <div className="mt-3 space-y-2.5">
             {visibleCards.map((row) => (
               <button
                 key={row.sheetRowNumber}
@@ -440,7 +440,7 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
                     inputRef.current?.focus();
                   }, 80);
                 }}
-                className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-xs transition-colors hover:border-blue-400 active:bg-blue-50/40"
+                className="ft-card ft-btn-press flex w-full items-center justify-between gap-3 p-4 text-left hover:border-blue-300 hover:bg-blue-50/20"
               >
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-base font-extrabold uppercase tracking-tight text-slate-900">
@@ -494,7 +494,7 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
   return (
     <div className="mx-auto max-w-lg px-4 py-4 sm:py-6">
       {/* Compact Field Header & Progress */}
-      <div className="rounded-2xl border border-blue-200 bg-white p-4 shadow-xs">
+      <div className="ft-card p-4">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <button
@@ -707,7 +707,7 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
           /* Single-Customer Big Mobile Field Card */
           <form
             onSubmit={handleSaveAndNext}
-            className="mt-3 rounded-3xl border border-blue-200 bg-white p-5 shadow-sm sm:p-6"
+            className="mt-3 ft-card p-5 sm:p-6"
           >
             {/* Customer Index, Meter Number & Payment Status */}
             <div className="flex items-center justify-between gap-2">
@@ -873,7 +873,7 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
                 <button
                   type="submit"
                   disabled={isSaving || isInvalidNegative || isSmallerThanStart}
-                  className="flex h-16 w-full items-center justify-center gap-2.5 rounded-2xl bg-blue-700 px-6 text-lg font-extrabold text-white shadow-sm transition-colors hover:bg-blue-800 active:bg-blue-900 disabled:opacity-50"
+                  className="ft-btn-press flex h-15 w-full items-center justify-center gap-2.5 rounded-2xl bg-blue-700 px-6 text-lg font-extrabold text-white shadow-xs hover:bg-blue-800 active:bg-blue-900 disabled:opacity-50"
                 >
                   <CheckCircle2 className="h-6 w-6 shrink-0" />
                   <span>{isSaving ? 'Menyimpan...' : 'Simpan Meteran'}</span>

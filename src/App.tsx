@@ -8,7 +8,6 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
-  ShieldCheck,
 } from 'lucide-react';
 import { AdminSpreadsheetPage } from './components/AdminSpreadsheetPage';
 import { BendaharaPage } from './components/BendaharaPage';
@@ -156,19 +155,34 @@ export default function App() {
     }
   }, []);
 
-  const [openTreasurerLoginOnPortal, setOpenTreasurerLoginOnPortal] = useState<boolean>(() => {
+  const [isStaffPortalUrl, setIsStaffPortalUrl] = useState<boolean>(() => {
     const params = new URLSearchParams(window.location.search);
-    return params.get('login')?.toLowerCase() === 'bendahara';
+    const loginParam = (params.get('login') || '').toLowerCase();
+    const pageParam = (params.get('page') || '').toLowerCase();
+    return Boolean(
+      params.get('aktivasi') ||
+        params.get('code') ||
+        params.get('bendahara') ||
+        loginParam === 'staff' ||
+        loginParam === 'admin' ||
+        loginParam === 'bendahara' ||
+        pageParam === 'admin' ||
+        pageParam === 'lapangan'
+    );
+  });
+
+  const [openTreasurerLoginOnPortal, setOpenTreasurerLoginOnPortal] = useState<boolean>(() => {
+    return false;
   });
 
   const clearLoginQueryParam = useCallback(() => {
     setOpenTreasurerLoginOnPortal(false);
     try {
       const url = new URL(window.location.href);
-      if (url.searchParams.get('login')?.toLowerCase() === 'bendahara') {
-        url.searchParams.delete('login');
-        const nextUrl = `${url.pathname}${url.search}${url.hash}`;
-        window.history.replaceState({}, '', nextUrl || '/');
+      const loginParam = (url.searchParams.get('login') || '').toLowerCase();
+      if (loginParam === 'bendahara' || loginParam === 'admin') {
+        url.searchParams.set('login', 'staff');
+        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
       }
     } catch {
       // ignore URL errors
@@ -717,7 +731,7 @@ export default function App() {
   };
 
   const handleLogout = async () => {
-    const wasTreasurer = userRole === 'admin' && staffRole === 'treasurer';
+    const wasStaff = userRole === 'admin';
     await Promise.all([logout(), signOutFirebaseUser()]);
     lastSyncedSignaturesRef.current = null;
     setUserRole('guest');
@@ -734,7 +748,15 @@ export default function App() {
     setShowSellerPanel(false);
     setCloudSyncState('idle');
     setCloudSyncError(null);
-    setOpenTreasurerLoginOnPortal(wasTreasurer);
+    setOpenTreasurerLoginOnPortal(false);
+    if (wasStaff && !lockedVillageSlug) {
+      setIsStaffPortalUrl(true);
+      try {
+        window.history.replaceState({}, '', '/?login=staff');
+      } catch {
+        // ignore URL errors
+      }
+    }
     setActiveTab('customer');
   };
 
@@ -944,11 +966,14 @@ export default function App() {
   );
 
   const effectiveVillageSlug = lockedVillageSlug || selectedVillageSlug;
+  const isDedicatedSellerRoot =
+    !lockedVillageSlug && !isStaffPortalUrl && !pendingTreasurerInviteCode;
 
   if (showSellerPanel) {
     return (
       <SellerPanelPage
         firebaseUser={firebaseUser}
+        hideExitButton={isDedicatedSellerRoot && userRole === 'guest'}
         onExitPanel={() => setShowSellerPanel(false)}
       />
     );
@@ -960,9 +985,20 @@ export default function App() {
     activeTab !== 'guide'
   ) {
     return (
-      <div className="flex min-h-[100dvh] items-center justify-center bg-slate-100 text-sm font-medium text-slate-500">
+      <div className="flex min-h-[100dvh] items-center justify-center bg-[#f4f6fa] text-sm font-medium text-slate-500">
         Memuat sesi...
       </div>
+    );
+  }
+
+  // Dedicated Seller-only main URL (/) when no staff/customer link params are present
+  if (isDedicatedSellerRoot && userRole === 'guest' && activeTab !== 'guide') {
+    return (
+      <SellerPanelPage
+        firebaseUser={firebaseUser}
+        hideExitButton
+        onExitPanel={() => setShowSellerPanel(false)}
+      />
     );
   }
 
@@ -1074,10 +1110,10 @@ export default function App() {
     resolvedPublicVillage?.organizationProfile;
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+    <div className="min-h-screen flex flex-col bg-[#f4f6fa] text-slate-900">
       {/* Clean Top Bar */}
-      <header className="no-print sticky top-0 z-40 border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-2 sm:gap-8 px-3 py-2.5 sm:px-6 sm:py-3.5">
+      <header className="no-print ft-header sticky top-0 z-40">
+        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-2 sm:gap-8 px-3 py-2.5 sm:px-6 sm:py-3">
           <a
             href="#cek-tagihan"
             onClick={(e) => {
@@ -1088,27 +1124,27 @@ export default function App() {
                 setActiveTab('customer');
               }
             }}
-            className="flex items-center gap-1.5 sm:gap-2.5 text-sm sm:text-lg font-extrabold tracking-tight text-blue-800 whitespace-nowrap shrink-0"
+            className="flex items-center gap-2 sm:gap-2.5 text-sm sm:text-base font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
             <img
               src="/assets/aistudio/IMG-20261217-WA6330_687e64de.jpg"
               alt="Ikon PAMSIMAS Digital"
-              className="h-7 w-7 sm:h-8 sm:w-8 shrink-0 rounded-lg object-cover object-top"
+              className="h-7 w-7 sm:h-8 sm:w-8 shrink-0 rounded-xl object-cover object-top ring-1 ring-slate-200/80"
             />
             <span>
-              PAMSIMAS<span className="hidden min-[430px]:inline"> Digital</span>
+              PAMSIMAS<span className="hidden min-[430px]:inline text-blue-700"> Digital</span>
             </span>
           </a>
 
-          <nav className="flex items-center gap-2 sm:gap-6 text-[11px] sm:text-sm font-semibold text-slate-600 shrink-0">
+          <nav className="flex items-center gap-2.5 sm:gap-6 text-[11px] sm:text-sm font-semibold text-slate-500 shrink-0">
             {userRole === 'admin' && (
               <>
                 <button
                   type="button"
                   onClick={() => setActiveTab('field')}
-                  className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                  className={`border-b-2 py-1.5 transition-colors whitespace-nowrap shrink-0 ${
                     activeTab === 'field'
-                      ? 'border-blue-700 text-blue-800'
+                      ? 'border-blue-700 text-blue-700 font-bold'
                       : 'border-transparent hover:text-slate-900'
                   }`}
                 >
@@ -1117,9 +1153,9 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setActiveTab('admin')}
-                  className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                  className={`border-b-2 py-1.5 transition-colors whitespace-nowrap shrink-0 ${
                     activeTab === 'admin'
-                      ? 'border-blue-700 text-blue-800'
+                      ? 'border-blue-700 text-blue-700 font-bold'
                       : 'border-transparent hover:text-slate-900'
                   }`}
                 >
@@ -1130,9 +1166,9 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setActiveTab('treasurer')}
-                    className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                    className={`border-b-2 py-1.5 transition-colors whitespace-nowrap shrink-0 ${
                       activeTab === 'treasurer'
-                        ? 'border-emerald-700 text-emerald-800'
+                        ? 'border-emerald-700 text-emerald-700 font-bold'
                         : 'border-transparent hover:text-slate-900'
                     }`}
                   >
@@ -1152,17 +1188,16 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setShowSellerPanel(true)}
-                  className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
+                  className="hidden sm:inline-flex items-center rounded px-1.5 py-1 text-[11px] font-normal text-slate-400 hover:text-slate-600 transition-colors whitespace-nowrap"
                 >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  <span>Panel Penjual</span>
+                  by : dwijos
                 </button>
               )}
               {userRole === 'guest' ? (
                 <button
                   type="button"
                   onClick={() => setActiveTab('customer')}
-                  className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                  className="ft-btn-press rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
                 >
                   Kembali Masuk
                 </button>
@@ -1170,7 +1205,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                  className="ft-btn-press rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
                 >
                   Keluar Pelanggan
                 </button>
@@ -1179,7 +1214,7 @@ export default function App() {
                   type="button"
                   onClick={() => void handleLogout()}
                   aria-label="Keluar dari akun Bendahara"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2 sm:px-3.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                  className="ft-btn-press inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
                 >
                   <LogOut className="h-3.5 w-3.5 shrink-0" />
                   <span className="hidden sm:inline">Keluar</span>
@@ -1193,14 +1228,14 @@ export default function App() {
       {/* Main Content */}
       <main className="flex-1">
         {activeTab === 'guide' ? (
-          <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+          <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-10">
+            <div className="ft-card p-6 sm:p-8">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-700 text-white">
+                <div className="flex items-center gap-3.5">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-200/80">
                     <BookOpen className="h-5 w-5" />
                   </div>
-                  <h1 className="text-2xl font-bold text-slate-900">
+                  <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
                     Panduan Penggunaan PAMSIMAS Digital
                   </h1>
                 </div>
@@ -1208,47 +1243,47 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setActiveTab('customer')}
-                    className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
+                    className="ft-btn-press rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                   >
                     Kembali ke Halaman Masuk
                   </button>
                 )}
               </div>
 
-              <div className="mt-8 grid grid-cols-1 gap-6 md:grid-cols-2">
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-5">
-                  <div className="flex items-center gap-2 text-blue-800 font-bold">
-                    <FileSpreadsheet className="h-5 w-5" />
+              <div className="mt-7 grid grid-cols-1 gap-5 md:grid-cols-2">
+                <div className="rounded-xl border border-slate-200/80 bg-[#f4f6fa] p-5">
+                  <div className="flex items-center gap-2 text-slate-900 font-bold">
+                    <FileSpreadsheet className="h-4.5 w-4.5 text-blue-700" />
                     <h2>1. Aktivasi &amp; Masuk sebagai Admin</h2>
                   </div>
-                  <ol className="mt-3 space-y-2 text-sm text-slate-700 list-decimal pl-5">
-                    <li>Pembeli baru memilih tab <strong>Aktivasi Pembeli</strong>, masukkan kode dari penjual, lalu buat <strong>Email &amp; Passcode Admin</strong> (tanpa wajib login Google).</li>
-                    <li>Buat buku meteran <strong>400 Pelanggan</strong>, muat data contoh, atau impor file Excel.</li>
+                  <ol className="mt-3 space-y-2 text-sm text-slate-600 list-decimal pl-5 leading-relaxed">
+                    <li>Pembeli baru memilih tab <strong className="text-slate-800">Aktivasi Pembeli</strong>, masukkan kode dari penjual, lalu buat <strong className="text-slate-800">Email &amp; Passcode Admin</strong> (tanpa wajib login Google).</li>
+                    <li>Buat buku meteran <strong className="text-slate-800">400 Pelanggan</strong>, muat data contoh, atau impor file Excel.</li>
                     <li>Semua perubahan meteran tersimpan otomatis di cloud, dan bisa dicadangkan ke Google Sheets pribadi Anda.</li>
-                    <li>Klik <strong>Bagikan ke Pelanggan</strong> untuk mendapatkan link khusus warga desa Anda.</li>
+                    <li>Klik <strong className="text-slate-800">Bagikan ke Pelanggan</strong> untuk mendapatkan link khusus warga desa Anda.</li>
                   </ol>
                 </div>
 
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-5">
-                  <div className="flex items-center gap-2 text-blue-800 font-bold">
-                    <Search className="h-5 w-5" />
+                <div className="rounded-xl border border-slate-200/80 bg-[#f4f6fa] p-5">
+                  <div className="flex items-center gap-2 text-slate-900 font-bold">
+                    <Search className="h-4.5 w-4.5 text-blue-700" />
                     <h2>2. Masuk sebagai Pelanggan</h2>
                   </div>
-                  <ol className="mt-3 space-y-2 text-sm text-slate-700 list-decimal pl-5">
-                    <li>Buka link dari pengurus desa atau klik tombol <strong>Cek Tagihan</strong> tanpa kode apa pun.</li>
-                    <li>Ketik <strong>Nama Pelanggan</strong> Anda di kolom pencarian.</li>
-                    <li>Tekan tombol biru <strong>Cari Nama Pelanggan</strong>.</li>
+                  <ol className="mt-3 space-y-2 text-sm text-slate-600 list-decimal pl-5 leading-relaxed">
+                    <li>Buka link dari pengurus desa atau klik tombol <strong className="text-slate-800">Cek Tagihan</strong> tanpa kode apa pun.</li>
+                    <li>Ketik <strong className="text-slate-800">Nama Pelanggan</strong> Anda di kolom pencarian.</li>
+                    <li>Tekan tombol biru <strong className="text-slate-800">Cari Nama Pelanggan</strong>.</li>
                     <li>Lihat rincian pemakaian, tarif, biaya admin, denda, dan status lunas.</li>
                   </ol>
                 </div>
               </div>
 
-              <div className="mt-6 rounded-xl border border-blue-200 bg-blue-50 p-5">
+              <div className="mt-5 rounded-xl border border-blue-200/80 bg-blue-50/60 p-5">
                 <div className="flex items-center gap-2 font-bold text-blue-900">
-                  <Calculator className="h-5 w-5" />
+                  <Calculator className="h-4.5 w-4.5 text-blue-700" />
                   <h2>3. Rumus Perhitungan Otomatis</h2>
                 </div>
-                <div className="mt-2 space-y-1 text-sm text-blue-950 font-mono-num">
+                <div className="mt-3 space-y-1 text-sm text-slate-800 font-mono-num">
                   <p>Pemakaian (m³)   = Meter Akhir − Meter Awal</p>
                   <p>Tarif 1–30 m³    = Pemakaian (maks. 30 m³) × Rp 1.500</p>
                   <p>Tarif ≥ 31 m³    = Kelebihan di atas 30 m³ × Rp 2.000</p>
@@ -1394,17 +1429,17 @@ export default function App() {
       </main>
 
       {/* Clean Footer */}
-      <footer className="no-print border-t border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-4 text-xs text-slate-500 sm:px-6">
+      <footer className="no-print border-t border-slate-200/80 bg-white/85">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-3.5 text-xs text-slate-500 sm:px-6">
           <div className="flex items-center gap-2">
             <img
               src="/assets/aistudio/IMG-20261217-WA6330_687e64de.jpg"
               alt="Ikon PAMSIMAS Digital"
-              className="h-5 w-5 shrink-0 rounded object-cover object-top"
+              className="h-5 w-5 shrink-0 rounded-md object-cover object-top ring-1 ring-slate-200/80"
             />
-            <span>PAMSIMAS Digital - Pencatat Meteran &amp; Tagihan Air</span>
+            <span>PAMSIMAS Digital · Pencatat Meteran &amp; Tagihan Air</span>
           </div>
-          <span>Kelola tagihan air warga dengan mudah</span>
+          <span className="text-slate-400">Kelola tagihan air warga dengan mudah</span>
         </div>
       </footer>
     </div>

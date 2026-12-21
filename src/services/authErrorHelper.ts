@@ -22,6 +22,21 @@ export function isEmbeddedPreviewContext(): boolean {
   }
 }
 
+export function getShareableBaseUrl(): string {
+  if (typeof window === 'undefined') {
+    return `https://${TARGET_VERCEL_DOMAIN}/`;
+  }
+  const hostname = window.location.hostname || '';
+  if (
+    hostname.includes('ais-dev-') ||
+    hostname.includes('ais-pre-') ||
+    hostname.endsWith('.googleusercontent.com')
+  ) {
+    return `https://${TARGET_VERCEL_DOMAIN}/`;
+  }
+  return `${window.location.origin}/`;
+}
+
 export function getFirebaseConsoleLinks(projectId: string = FIREBASE_PROJECT_ID) {
   const safeId = encodeURIComponent(projectId);
   return {

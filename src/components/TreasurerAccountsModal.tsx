@@ -12,7 +12,10 @@ import {
   X,
 } from 'lucide-react';
 import type { TenantProfile } from '../services/tenantCloud';
-import { TARGET_VERCEL_DOMAIN } from '../services/authErrorHelper';
+import {
+  getShareableBaseUrl,
+  TARGET_VERCEL_DOMAIN,
+} from '../services/authErrorHelper';
 import {
   createTreasurerInvite,
   listTreasurerInvitesAndMembers,
@@ -160,20 +163,17 @@ export const TreasurerAccountsModal: React.FC<TreasurerAccountsModalProps> = ({
       window.location.hostname.includes('ais-pre-') ||
       window.location.hostname.endsWith('.googleusercontent.com'));
 
-  const baseUrl =
-    typeof window === 'undefined'
-      ? `https://${TARGET_VERCEL_DOMAIN}/`
-      : isPreviewHost
-      ? `https://${TARGET_VERCEL_DOMAIN}/`
-      : `${window.location.origin}${window.location.pathname}`;
+  const baseUrl = getShareableBaseUrl();
+  const sharedStaffLoginUrl = `${baseUrl}?login=staff`;
+  const hasTreasurerLinkUnlocked = invites.length > 0 || members.length > 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4">
-      <div className="flex max-h-[90dvh] w-full max-w-2xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-3 backdrop-blur-xs sm:p-4">
+      <div className="ft-modal flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+        <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-200/80">
               <ShieldCheck className="h-5 w-5" />
             </div>
             <div className="min-w-0">
@@ -223,41 +223,47 @@ export const TreasurerAccountsModal: React.FC<TreasurerAccountsModalProps> = ({
                 </div>
               )}
 
-              {/* Permanent Bookmarkable Login Link */}
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-bold text-slate-900">
-                      Link Login Permanen Bendahara
-                    </h3>
-                    <p className="mt-0.5 text-xs text-slate-600">
-                      Bisa dipakai berulang kali &amp; disimpan (bookmark) di HP Bendahara untuk masuk kembali tanpa kode undangan.
-                    </p>
-                    <p className="mt-1.5 font-mono-num text-[11px] font-medium text-emerald-900 truncate">
-                      {`${baseUrl}?login=bendahara`}
-                    </p>
+              {/* Shared Bookmarkable Login Link (only appears after creating at least 1 invite) */}
+              {hasTreasurerLinkUnlocked ? (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Link Login Bersama Admin &amp; Bendahara
+                      </h3>
+                      <p className="mt-0.5 text-xs text-slate-600">
+                        Dipakai berulang kali oleh Admin maupun Bendahara untuk masuk kembali ke ruang kerja tanpa kode undangan.
+                      </p>
+                      <p className="mt-1.5 font-mono-num text-[11px] font-medium text-emerald-900 truncate">
+                        {sharedStaffLoginUrl}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleCopy(sharedStaffLoginUrl, 'permanent_login_link')
+                      }
+                      className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-4 text-xs font-bold text-white hover:bg-emerald-800 transition-colors whitespace-nowrap"
+                    >
+                      {copiedKey === 'permanent_login_link' ? (
+                        <>
+                          <Check className="h-4 w-4" />
+                          <span>Tersalin</span>
+                        </>
+                      ) : (
+                        <>
+                          <Link2 className="h-4 w-4" />
+                          <span>Salin Link Login</span>
+                        </>
+                      )}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void handleCopy(`${baseUrl}?login=bendahara`, 'permanent_login_link')
-                    }
-                    className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-4 text-xs font-bold text-white hover:bg-emerald-800 transition-colors whitespace-nowrap"
-                  >
-                    {copiedKey === 'permanent_login_link' ? (
-                      <>
-                        <Check className="h-4 w-4" />
-                        <span>Tersalin</span>
-                      </>
-                    ) : (
-                      <>
-                        <Link2 className="h-4 w-4" />
-                        <span>Salin Link Login</span>
-                      </>
-                    )}
-                  </button>
                 </div>
-              </div>
+              ) : (
+                <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-3 text-xs text-slate-600">
+                  Link undangan dan link login bersama Admin &amp; Bendahara akan muncul otomatis di sini setelah Anda membuat minimal 1 kode undangan Bendahara.
+                </div>
+              )}
 
               {/* Create Invite Form */}
               <form

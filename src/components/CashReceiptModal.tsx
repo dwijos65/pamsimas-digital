@@ -52,10 +52,10 @@ export const CashReceiptModal: React.FC<CashReceiptModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4">
-      <div className="flex max-h-[92dvh] w-full max-w-2xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-3 backdrop-blur-xs sm:p-4">
+      <div className="ft-modal flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden">
         {/* Modal Header (no-print) */}
-        <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3 sm:px-5">
+        <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 sm:px-5">
           <div>
             <h2 className="text-sm font-bold text-slate-900">
               {entry.type === 'income' ? 'Kwitansi Kas Masuk' : 'Bukti Kas Keluar'}
