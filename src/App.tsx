@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  ShieldCheck,
 } from 'lucide-react';
 import { AdminSpreadsheetPage } from './components/AdminSpreadsheetPage';
 import { BendaharaPage } from './components/BendaharaPage';
@@ -230,6 +231,7 @@ export default function App() {
   // Role & Authentication State (guest | customer | admin) + staff sub-role
   const [userRole, setUserRole] = useState<UserRole>('guest');
   const [staffRole, setStaffRole] = useState<'owner' | 'treasurer'>('owner');
+  const [isSellerSandboxSession, setIsSellerSandboxSession] = useState(false);
   const [treasurerMember, setTreasurerMember] = useState<UserMembershipProfile | null>(null);
   const [isRestoringSession, setIsRestoringSession] = useState(true);
   const [customerLoginName, setCustomerLoginName] = useState('');
@@ -390,6 +392,20 @@ export default function App() {
 
       if (!user) {
         setIsSellerMode(false);
+        setIsSellerSandboxSession((prev) => {
+          if (prev) {
+            setUserRole('guest');
+            setStaffRole('owner');
+            setTreasurerMember(null);
+            setActiveTenant(null);
+            setAdminEmail(null);
+            setWorkbook(loadSavedWorkbook(null));
+            setCashEntries([]);
+            setCashSettings(createDefaultCashSettings('local'));
+            setActiveTab('customer');
+          }
+          return false;
+        });
         setFirebaseAuthReady(true);
         return;
       }
@@ -736,6 +752,7 @@ export default function App() {
     lastSyncedSignaturesRef.current = null;
     setUserRole('guest');
     setStaffRole('owner');
+    setIsSellerSandboxSession(false);
     setTreasurerMember(null);
     setActiveTenant(null);
     setAdminEmail(null);
@@ -749,7 +766,7 @@ export default function App() {
     setCloudSyncState('idle');
     setCloudSyncError(null);
     setOpenTreasurerLoginOnPortal(false);
-    if (wasStaff && !lockedVillageSlug) {
+    if (wasStaff && !lockedVillageSlug && !isSellerSandboxSession) {
       setIsStaffPortalUrl(true);
       try {
         window.history.replaceState({}, '', '/?login=staff');
@@ -759,6 +776,47 @@ export default function App() {
     }
     setActiveTab('customer');
   };
+
+  const handleOpenSellerWorkspace = useCallback(
+    async (tenant: TenantProfile) => {
+      if (!firebaseUser) return;
+      setRoleError(null);
+      setIsSellerSandboxSession(true);
+      setShowSellerPanel(false);
+      setStaffRole('treasurer');
+      setTreasurerMember({
+        uid: firebaseUser.uid,
+        tenantId: tenant.tenantId,
+        role: 'treasurer',
+        status: 'active',
+        displayName: 'Penjual (Uji Fitur)',
+        email: firebaseUser.email || tenant.ownerEmail,
+        inviteCode: tenant.activationCodeId,
+      });
+      setActiveTenant(tenant);
+      setAdminEmail(firebaseUser.email || tenant.ownerEmail);
+      setUserRole('admin');
+      setActiveTab('treasurer');
+
+      setIsLoadingCloudWorkbook(true);
+      try {
+        const cloudWb = await loadTenantWorkbookFromCloud(tenant);
+        const resolved = cloudWb || loadSavedWorkbook(tenant.tenantId);
+        lastSyncedSignaturesRef.current = buildPeriodSignatures(resolved);
+        setWorkbook(resolved);
+        setCloudSyncState('saved');
+        setCloudSyncError(null);
+      } catch (err) {
+        setCloudSyncState('error');
+        setCloudSyncError(
+          err instanceof Error ? err.message : 'Gagal memuat buku meteran uji Penjual.'
+        );
+      } finally {
+        setIsLoadingCloudWorkbook(false);
+      }
+    },
+    [firebaseUser]
+  );
 
   const handleRefreshTenantStatus = async () => {
     if (!activeTenant) return;
@@ -975,6 +1033,7 @@ export default function App() {
         firebaseUser={firebaseUser}
         hideExitButton={isDedicatedSellerRoot && userRole === 'guest'}
         onExitPanel={() => setShowSellerPanel(false)}
+        onOpenSellerWorkspace={(ws) => void handleOpenSellerWorkspace(ws)}
       />
     );
   }
@@ -998,6 +1057,7 @@ export default function App() {
         firebaseUser={firebaseUser}
         hideExitButton
         onExitPanel={() => setShowSellerPanel(false)}
+        onOpenSellerWorkspace={(ws) => void handleOpenSellerWorkspace(ws)}
       />
     );
   }
@@ -1184,6 +1244,18 @@ export default function App() {
             staffRole === 'treasurer' ||
             isSellerMode) && (
             <div className="flex items-center gap-2 shrink-0">
+              {isSellerSandboxSession && (
+                <button
+                  type="button"
+                  onClick={() => setShowSellerPanel(true)}
+                  aria-label="Kembali ke Panel Penjual"
+                  className="ft-btn-press inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-bold text-blue-800 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Panel Penjual</span>
+                  <span className="sm:hidden">Panel</span>
+                </button>
+              )}
               {isSellerMode && userRole === 'admin' && staffRole === 'owner' && (
                 <button
                   type="button"
@@ -1353,14 +1425,18 @@ export default function App() {
                   tenant={activeTenant}
                   cloudSyncState={cloudSyncState}
                   cloudSyncError={cloudSyncError}
-                  isSellerMode={isSellerMode && staffRole === 'owner'}
+                  isSellerMode={isSellerMode && (staffRole === 'owner' || isSellerSandboxSession)}
                   onOpenSellerPanel={
-                    staffRole === 'owner' ? () => setShowSellerPanel(true) : undefined
+                    staffRole === 'owner' || isSellerSandboxSession
+                      ? () => setShowSellerPanel(true)
+                      : undefined
                   }
                   onOpenTreasurerAccounts={
-                    staffRole === 'owner' ? () => setShowTreasurerAccountsModal(true) : undefined
+                    staffRole === 'owner' || isSellerSandboxSession
+                      ? () => setShowTreasurerAccountsModal(true)
+                      : undefined
                   }
-                  isTreasurerSession={staffRole === 'treasurer'}
+                  isTreasurerSession={staffRole === 'treasurer' && !isSellerSandboxSession}
                   workbook={workbook}
                   viewMode={activeTab === 'field' ? 'field' : 'office'}
                   onSwitchToOffice={() => setActiveTab('admin')}
@@ -1416,7 +1492,7 @@ export default function App() {
               )
             )}
 
-            {staffRole === 'owner' && (
+            {(staffRole === 'owner' || isSellerSandboxSession) && (
               <TreasurerAccountsModal
                 isOpen={showTreasurerAccountsModal}
                 tenant={activeTenant}

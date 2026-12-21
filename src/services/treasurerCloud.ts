@@ -766,7 +766,7 @@ export async function updateTenantPeriodRowsAsTreasurer(params: {
     const batch = writeBatch(db);
     const chunkCount = Math.ceil(rows.length / PRIVATE_CHUNK_SIZE);
     for (let i = 0; i < chunkCount; i++) {
-      const chunkId = `chunk_${String(i).padStart(3, '0')}`;
+      const chunkId = `chunk_${i}`;
       const slice = rows.slice(i * PRIVATE_CHUNK_SIZE, (i + 1) * PRIVATE_CHUNK_SIZE);
       batch.update(doc(db, chunksPath, chunkId), {
         rows: slice,

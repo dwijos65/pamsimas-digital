@@ -1707,17 +1707,98 @@ export async function updateBuyerAdminPasscode(params: {
   }
 }
 
+export const SELLER_TEST_CODE_ID = 'SELLER-TEST';
+
+export function getSellerTestTenantId(uid: string): string {
+  const cleanUid = uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+  return `seller_sandbox_${cleanUid}`;
+}
+
+export function getSellerTestTenantSlug(uid: string): string {
+  const clean = uid.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 10) || 'demo';
+  return `uji-penjual-${clean}`;
+}
+
+export async function loadSellerTestWorkspace(uid: string): Promise<TenantProfile | null> {
+  const tenantId = getSellerTestTenantId(uid);
+  const path = `tenants/${tenantId}`;
+  try {
+    const snap = await getDoc(doc(db, 'tenants', tenantId));
+    if (!snap.exists()) return null;
+    return snap.data() as TenantProfile;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+export async function ensureSellerTestWorkspace(
+  user: FirebaseUser
+): Promise<TenantProfile> {
+  const existing = await loadSellerTestWorkspace(user.uid);
+  if (existing) {
+    if (existing.status !== 'active') {
+      try {
+        await setDoc(
+          doc(db, 'tenants', existing.tenantId),
+          { status: 'active', updatedAt: serverTimestamp() },
+          { merge: true }
+        );
+        const refreshed = await loadSellerTestWorkspace(user.uid);
+        if (refreshed) return refreshed;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `tenants/${existing.tenantId}`);
+      }
+    }
+    return existing;
+  }
+
+  const tenantId = getSellerTestTenantId(user.uid);
+  const slug = getSellerTestTenantSlug(user.uid);
+  const ownerEmail = (user.email || 'penjual@pamsimas.local')
+    .trim()
+    .toLowerCase()
+    .slice(0, EMAIL_MAX);
+
+  try {
+    await setDoc(doc(db, 'tenants', tenantId), {
+      tenantId,
+      name: 'Ruang Kerja Uji Penjual',
+      slug,
+      ownerUid: user.uid,
+      ownerEmail,
+      status: 'active',
+      activationCodeId: SELLER_TEST_CODE_ID,
+      activePeriode: '',
+      periodes: [],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `tenants/${tenantId}`);
+  }
+
+  const created = await loadSellerTestWorkspace(user.uid);
+  if (!created) {
+    throw new Error('Gagal menyiapkan ruang kerja uji Penjual. Coba ulangi sekali lagi.');
+  }
+  return created;
+}
+
 export async function loadOwnedTenant(uid: string): Promise<TenantProfile | null> {
   const path = 'tenants';
   try {
     const q = query(
       collection(db, path),
       where('ownerUid', '==', uid),
-      limit(5)
+      limit(10)
     );
     const snap = await getDocs(q);
     if (snap.empty) return null;
-    return snap.docs[0].data() as TenantProfile;
+    const buyerDoc = snap.docs.find((d) => {
+      const data = d.data() as TenantProfile;
+      return data.activationCodeId !== SELLER_TEST_CODE_ID;
+    });
+    return buyerDoc ? (buyerDoc.data() as TenantProfile) : null;
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }

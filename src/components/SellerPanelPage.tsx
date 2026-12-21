@@ -22,6 +22,7 @@ import {
   ShieldOff,
   Trash2,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -37,12 +38,14 @@ import {
   checkIsCurrentUserSeller,
   CODE_KEY_MAX,
   deleteTenantPermanently,
+  ensureSellerTestWorkspace,
   exportTenantData,
   fetchSellerDashboardData,
   generateActivationCode,
   getSellerPasscodeUnlockedUid,
   issueActivationCode,
   loadSellerPasscodeState,
+  loadSellerTestWorkspace,
   normalizeActivationCode,
   removeUnusedActivationCode,
   SELLER_NOTE_MAX,
@@ -70,6 +73,7 @@ interface SellerPanelPageProps {
   firebaseUser: FirebaseUser | null;
   hideExitButton?: boolean;
   onExitPanel: () => void;
+  onOpenSellerWorkspace?: (tenant: TenantProfile) => void;
 }
 
 interface ConfirmActionState {
@@ -114,6 +118,7 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
   firebaseUser,
   hideExitButton = false,
   onExitPanel,
+  onOpenSellerWorkspace,
 }) => {
   const [isSeller, setIsSeller] = useState(false);
   const [checkingSeller, setCheckingSeller] = useState(true);
@@ -174,6 +179,11 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
   const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [hasExportedBackup, setHasExportedBackup] = useState(false);
 
+  // Seller's own test workspace (acting as Bendahara)
+  const [sellerWorkspace, setSellerWorkspace] = useState<TenantProfile | null>(null);
+  const [isOpeningWorkspace, setIsOpeningWorkspace] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+
   const lockRemainingMs = lockedUntilMs > nowMs ? lockedUntilMs - nowMs : 0;
 
   useEffect(() => {
@@ -211,8 +221,12 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
     setIsLoadingData(true);
     setDataError(null);
     try {
-      const next = await fetchSellerDashboardData();
+      const [next, testWs] = await Promise.all([
+        fetchSellerDashboardData(),
+        firebaseUser ? loadSellerTestWorkspace(firebaseUser.uid).catch(() => null) : Promise.resolve(null),
+      ]);
       setBundle(next);
+      setSellerWorkspace(testWs);
     } catch (err) {
       setDataError(
         formatSellerError(err, 'Gagal memuat daftar kode aktivasi & pembeli.')
@@ -220,7 +234,24 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
     } finally {
       setIsLoadingData(false);
     }
-  }, []);
+  }, [firebaseUser]);
+
+  const handleOpenMyBendaharaWorkspace = async () => {
+    if (!firebaseUser || !onOpenSellerWorkspace) return;
+    setWorkspaceError(null);
+    setIsOpeningWorkspace(true);
+    try {
+      const ws = await ensureSellerTestWorkspace(firebaseUser);
+      setSellerWorkspace(ws);
+      onOpenSellerWorkspace(ws);
+    } catch (err) {
+      setWorkspaceError(
+        formatSellerError(err, 'Gagal menyiapkan Ruang Kerja Uji Bendahara.')
+      );
+    } finally {
+      setIsOpeningWorkspace(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -368,6 +399,8 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
     setPasscodeConfirmInput('');
     setPasscodeError(null);
     setActionWarning(null);
+    setSellerWorkspace(null);
+    setWorkspaceError(null);
     onExitPanel();
   };
 
@@ -1025,6 +1058,62 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
             </p>
           </div>
         </div>
+
+        {/* Ruang Kerja Uji Fitur Penjual (Mode Bendahara) */}
+        {onOpenSellerWorkspace && (
+          <section className="mt-6 ft-card p-5 sm:p-6">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3.5 min-w-0">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200/80">
+                  <Wallet className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-base font-bold tracking-tight text-slate-900">
+                    Ruang Kerja Uji Fitur (Mode Bendahara)
+                  </h2>
+                  <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+                    Buka ruang kerja pribadi khusus Penjual untuk cek kelengkapan fitur <strong className="text-slate-700">Bendahara</strong> (Buku Kas, kwitansi, sinkron tagihan lunas), <strong className="text-slate-700">Catat Meter</strong>, dan <strong className="text-slate-700">Admin Excel</strong> tanpa mengganggu data pembeli.
+                  </p>
+                  <p className="mt-1.5 text-[11px] font-semibold text-emerald-700">
+                    {sellerWorkspace
+                      ? `Siap dibuka · ${sellerWorkspace.name}${
+                          sellerWorkspace.activePeriode
+                            ? ` · Periode ${sellerWorkspace.activePeriode}`
+                            : ''
+                        }`
+                      : 'Terpisah dari daftar lisensi pembeli'}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handleOpenMyBendaharaWorkspace()}
+                disabled={isOpeningWorkspace}
+                className="ft-btn-press inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-60 whitespace-nowrap"
+              >
+                <Wallet className="h-4 w-4 shrink-0" />
+                <span>
+                  {isOpeningWorkspace
+                    ? 'Menyiapkan...'
+                    : sellerWorkspace
+                    ? 'Buka Ruang Kerja Bendahara'
+                    : 'Buat Ruang Kerja Bendahara'}
+                </span>
+              </button>
+            </div>
+
+            {workspaceError && (
+              <div
+                role="alert"
+                className="mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span className="min-w-0 break-words">{workspaceError}</span>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Form Buat Kode Aktivasi Baru */}
         <section className="mt-6 ft-card p-5 sm:p-6">

@@ -335,6 +335,14 @@ service cloud.firestore {
       return isActiveTenantOwner(tenantId) || isActiveTenantTreasurer(tenantId);
     }
 
+    // Allows Seller full write access ONLY on Seller's own test/sandbox workspace (never on buyer tenants)
+    function isSellerOwnedActiveTenant(tenantId) {
+      return isSeller() &&
+        exists(/databases/$(database)/documents/tenants/$(tenantId)) &&
+        get(/databases/$(database)/documents/tenants/$(tenantId)).data.ownerUid == request.auth.uid &&
+        get(/databases/$(database)/documents/tenants/$(tenantId)).data.status == 'active';
+    }
+
     // --- Collection Rules ---
 
     // Seller Admins Registry
@@ -668,7 +676,7 @@ service cloud.firestore {
         allow delete: if isValidId(tenantId) && isValidId(uid) && isActiveTenantOwner(tenantId);
       }
 
-      // Cash Book Settings (writes Treasurer-only; read-only allowed for Seller backup; Admin/owner blocked)
+      // Cash Book Settings (writes Treasurer-only or Seller-owned test workspace; read-only allowed for Seller backup; Admin/owner blocked)
       match /cashConfig/{configId} {
         allow get: if isValidId(tenantId) && isValidId(configId) && (
           isActiveTenantTreasurer(tenantId) || isSeller()
@@ -678,7 +686,7 @@ service cloud.firestore {
           isValidCashConfig(incoming()) &&
           incoming().tenantId == tenantId &&
           incoming().updatedAt == request.time &&
-          isActiveTenantTreasurer(tenantId);
+          (isActiveTenantTreasurer(tenantId) || isSellerOwnedActiveTenant(tenantId));
         allow update: if isValidId(tenantId) && isValidId(configId) &&
           isValidCashConfig(incoming()) &&
           incoming().tenantId == existing().tenantId &&
@@ -686,11 +694,11 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly([
             'openingBalance', 'openingBalanceDate', 'incomeCategories', 'expenseCategories', 'updatedAt'
           ]) &&
-          isActiveTenantTreasurer(tenantId);
+          (isActiveTenantTreasurer(tenantId) || isSellerOwnedActiveTenant(tenantId));
         allow delete: if false;
       }
 
-      // Cash Book Daily Entries (writes/deletes Treasurer-only; read-only allowed for Seller backup; Admin/owner blocked)
+      // Cash Book Daily Entries (writes/deletes Treasurer-only or Seller-owned test workspace; read-only allowed for Seller backup; Admin/owner blocked)
       match /cashEntries/{entryId} {
         allow get: if isValidId(tenantId) && isValidId(entryId) && (
           isActiveTenantTreasurer(tenantId) || isSeller()
@@ -701,7 +709,7 @@ service cloud.firestore {
           incoming().tenantId == tenantId &&
           incoming().entryId == entryId &&
           incoming().updatedAt == request.time &&
-          isActiveTenantTreasurer(tenantId);
+          (isActiveTenantTreasurer(tenantId) || isSellerOwnedActiveTenant(tenantId));
         allow update: if isValidId(tenantId) && isValidId(entryId) &&
           isValidCashEntry(incoming()) &&
           incoming().tenantId == existing().tenantId &&
@@ -713,8 +721,10 @@ service cloud.firestore {
             'description', 'counterparty', 'method', 'source', 'sourceRef',
             'status', 'voidReason', 'recordedBy', 'recordedRole', 'updatedAtMs', 'updatedAt'
           ]) &&
-          isActiveTenantTreasurer(tenantId);
-        allow delete: if isValidId(tenantId) && isValidId(entryId) && isActiveTenantTreasurer(tenantId);
+          (isActiveTenantTreasurer(tenantId) || isSellerOwnedActiveTenant(tenantId));
+        allow delete: if isValidId(tenantId) && isValidId(entryId) && (
+          isActiveTenantTreasurer(tenantId) || isSellerOwnedActiveTenant(tenantId)
+        );
       }
     }
 
