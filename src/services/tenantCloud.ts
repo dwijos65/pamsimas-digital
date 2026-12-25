@@ -212,6 +212,7 @@ function sanitizeRowForFirestore(row: MeterRecord, idx: number): MeterRecord {
     telatBulan: Number.isFinite(row.telatBulan) ? Math.max(0, Math.floor(row.telatBulan)) : 0,
     status: row.status === 'Lunas' ? 'Lunas' : 'Belum Lunas',
     periode: String(row.periode || '').trim().slice(0, PERIODE_MAX),
+    ...(row.hasMeterPhoto === true ? { hasMeterPhoto: true } : {}),
   };
 }
 

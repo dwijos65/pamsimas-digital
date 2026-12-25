@@ -311,6 +311,29 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
+    function isValidMeterPhoto(data) {
+      return data.keys().hasAll([
+          'photoId', 'tenantId', 'periodeName', 'noMeter', 'photoDataUrl',
+          'sizeBytes', 'width', 'height', 'capturedAtMs', 'capturedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'photoId', 'tenantId', 'periodeName', 'noMeter', 'photoDataUrl',
+          'sizeBytes', 'width', 'height', 'capturedAtMs', 'capturedBy', 'updatedAt'
+        ]) &&
+        isValidId(data.photoId) &&
+        isValidId(data.tenantId) &&
+        data.periodeName is string && data.periodeName.size() >= 1 && data.periodeName.size() <= 60 &&
+        data.noMeter is string && data.noMeter.size() >= 1 && data.noMeter.size() <= 40 &&
+        data.photoDataUrl is string && data.photoDataUrl.size() >= 20 && data.photoDataUrl.size() <= 180000 &&
+        data.photoDataUrl.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$') &&
+        data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 180000 &&
+        data.width is number && data.width >= 1 && data.width <= 1200 &&
+        data.height is number && data.height >= 1 && data.height <= 1200 &&
+        data.capturedAtMs is number && data.capturedAtMs >= 0 &&
+        data.capturedBy is string && data.capturedBy.size() <= 120 &&
+        isValidTimestamp(data.updatedAt);
+    }
+
     // Master Gate for Active Tenant Ownership
     function isActiveTenantOwner(tenantId) {
       return isSignedIn() && (
@@ -725,6 +748,31 @@ service cloud.firestore {
         allow delete: if isValidId(tenantId) && isValidId(entryId) && (
           isActiveTenantTreasurer(tenantId) || isSellerOwnedActiveTenant(tenantId)
         );
+      }
+
+      // Optional Meter Dial Photos (compressed JPEG, max 180 KB data URL, staff-only)
+      match /meterPhotos/{photoId} {
+        allow get: if isValidId(tenantId) && isValidId(photoId) && isActiveTenantStaff(tenantId);
+        allow list: if isActiveTenantStaff(tenantId) && resource.data.tenantId == tenantId;
+        allow create: if isValidId(tenantId) && isValidId(photoId) &&
+          isValidMeterPhoto(incoming()) &&
+          incoming().tenantId == tenantId &&
+          incoming().photoId == photoId &&
+          incoming().updatedAt == request.time &&
+          isActiveTenantStaff(tenantId);
+        allow update: if isValidId(tenantId) && isValidId(photoId) &&
+          isValidMeterPhoto(incoming()) &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().photoId == existing().photoId &&
+          incoming().periodeName == existing().periodeName &&
+          incoming().noMeter == existing().noMeter &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'photoDataUrl', 'sizeBytes', 'width', 'height',
+            'capturedAtMs', 'capturedBy', 'updatedAt'
+          ]) &&
+          isActiveTenantStaff(tenantId);
+        allow delete: if isValidId(tenantId) && isValidId(photoId) && isActiveTenantStaff(tenantId);
       }
     }
 

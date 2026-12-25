@@ -530,6 +530,33 @@
         "amount", "description", "counterparty", "method", "source", "sourceRef",
         "status", "voidReason", "recordedBy", "recordedRole", "createdAtMs", "updatedAtMs", "updatedAt"
       ]
+    },
+    "MeterPhoto": {
+      "title": "MeterPhoto",
+      "description": "Optional compressed JPEG meter dial photo stored separately from billing chunks to keep chunk reads fast and small.",
+      "type": "object",
+      "properties": {
+        "photoId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "periodeName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "noMeter": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "photoDataUrl": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 180000,
+          "pattern": "^data:image/jpeg;base64,[A-Za-z0-9+/=]+$"
+        },
+        "sizeBytes": { "type": "number" },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "capturedAtMs": { "type": "number" },
+        "capturedBy": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "photoId", "tenantId", "periodeName", "noMeter", "photoDataUrl",
+        "sizeBytes", "width", "height", "capturedAtMs", "capturedBy", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -588,6 +615,10 @@
     "/tenants/{tenantId}/cashEntries/{entryId}": {
       "schema": { "$ref": "#/entities/CashEntry" },
       "description": "Private cash-in and cash-out ledger entries for a tenant."
+    },
+    "/tenants/{tenantId}/meterPhotos/{photoId}": {
+      "schema": { "$ref": "#/entities/MeterPhoto" },
+      "description": "Optional compressed JPEG meter dial photos per customer and billing period."
     }
   }
 }

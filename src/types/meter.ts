@@ -41,6 +41,8 @@ export interface MeterRecord {
   telatBulan: number;
   status: PaymentStatus;
   periode: string;
+  /** True when an optional meter photo is stored in the meterPhotos subcollection */
+  hasMeterPhoto?: boolean;
 }
 
 export interface ComputedMeterRow extends MeterRecord {

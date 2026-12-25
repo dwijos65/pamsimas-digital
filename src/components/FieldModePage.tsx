@@ -4,16 +4,20 @@ import {
   ArrowLeft,
   Banknote,
   CalendarDays,
+  Camera,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Image as ImageIcon,
+  Loader2,
   Lock,
   MessageCircle,
   Pencil,
   Printer,
   Search,
   SkipForward,
+  Trash2,
   X,
 } from 'lucide-react';
 import type { ComputedMeterRow, OrganizationProfile, SandboxDataset } from '../types/meter';
@@ -27,6 +31,15 @@ import {
   getDusunFromCustomerCode,
 } from '../services/sheets';
 import type { AdminFeeConfig, FineConfig, TierTariffConfig } from '../types/meter';
+import {
+  compressMeterPhotoFile,
+  deleteMeterPhoto,
+  formatPhotoSizeKb,
+  getMeterPhoto,
+  saveMeterPhoto,
+  type CompressedMeterPhoto,
+  type StoredMeterPhoto,
+} from '../services/meterPhotos';
 import { PaymentModal } from './PaymentModal';
 import { ReceiptPrintModal } from './ReceiptPrintModal';
 import { WhatsAppModal } from './WhatsAppModal';
@@ -36,6 +49,8 @@ type FieldFilter = 'all' | 'unrecorded';
 interface FieldModePageProps {
   rows: ComputedMeterRow[];
   workspaceTitle: string;
+  tenantId?: string | null;
+  actorName?: string;
   organizationName?: string;
   organizationProfile?: OrganizationProfile;
   activePeriode: string;
@@ -44,7 +59,11 @@ interface FieldModePageProps {
   tariff: TierTariffConfig;
   fineConfig: FineConfig;
   adminFeeConfig?: AdminFeeConfig;
-  onSaveMeter: (sheetRowNumber: number, meterAkhir: number) => Promise<void>;
+  onSaveMeter: (
+    sheetRowNumber: number,
+    meterAkhir: number,
+    hasMeterPhoto?: boolean
+  ) => Promise<void>;
   onConfirmPayment: (sheetRowNumber: number, meterAkhir?: number | null) => Promise<void>;
   onUpdatePhone?: (sheetRowNumber: number, phone: string) => void;
   onSelectSandboxPeriode?: (periode: string) => void;
@@ -54,6 +73,8 @@ interface FieldModePageProps {
 export const FieldModePage: React.FC<FieldModePageProps> = ({
   rows,
   workspaceTitle,
+  tenantId,
+  actorName = 'Petugas',
   organizationName,
   organizationProfile,
   activePeriode,
@@ -90,7 +111,18 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [showWaModal, setShowWaModal] = useState(false);
 
+  // Optional Meter Photo state (draft stays in React state until "Simpan Meteran")
+  const [savedPhoto, setSavedPhoto] = useState<StoredMeterPhoto | null>(null);
+  const [pendingPhoto, setPendingPhoto] = useState<CompressedMeterPhoto | null>(null);
+  const [pendingPhotoRemoved, setPendingPhotoRemoved] = useState(false);
+  const [isLoadingPhoto, setIsLoadingPhoto] = useState(false);
+  const [isCompressingPhoto, setIsCompressingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [showPhotoViewer, setShowPhotoViewer] = useState(false);
+
   const inputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
 
   const unrecordedCount = useMemo(
     () => rows.filter((r) => !r.isRecorded).length,
@@ -132,14 +164,72 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
   // Sync input box & reset edit lock whenever active customer or month changes
   useEffect(() => {
     setIsEditing(false);
+    setPendingPhoto(null);
+    setPendingPhotoRemoved(false);
+    setPhotoError(null);
+    setShowPhotoViewer(false);
     if (!currentRow) {
       setMeterInput('');
+      setSavedPhoto(null);
       return;
     }
     setMeterInput(
       currentRow.meterAkhir !== null ? String(currentRow.meterAkhir) : ''
     );
   }, [currentRow?.sheetRowNumber, currentRow?.noMeter, activePeriode]);
+
+  // Lazy-load saved meter photo only when viewing a record that actually has one
+  useEffect(() => {
+    if (viewStage !== 'record' || !currentRow || !currentRow.hasMeterPhoto) {
+      setSavedPhoto(null);
+      setIsLoadingPhoto(false);
+      return;
+    }
+    let cancelled = false;
+    setIsLoadingPhoto(true);
+    setPhotoError(null);
+    getMeterPhoto(tenantId, activePeriode, currentRow.noMeter)
+      .then((photo) => {
+        if (!cancelled) setSavedPhoto(photo);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSavedPhoto(null);
+          setPhotoError('Foto gagal dimuat dari penyimpanan.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingPhoto(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [viewStage, tenantId, activePeriode, currentRow?.noMeter, currentRow?.hasMeterPhoto]);
+
+  const activePhotoPreview = pendingPhoto
+    ? pendingPhoto
+    : !pendingPhotoRemoved
+    ? savedPhoto
+    : null;
+
+  const handlePhotoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsCompressingPhoto(true);
+    setPhotoError(null);
+    try {
+      const compressed = await compressMeterPhotoFile(file);
+      setPendingPhoto(compressed);
+      setPendingPhotoRemoved(false);
+    } catch (err) {
+      setPhotoError(
+        err instanceof Error ? err.message : 'Gagal memproses foto meteran.'
+      );
+    } finally {
+      setIsCompressingPhoto(false);
+    }
+  };
 
   const isMeterLocked = Boolean(currentRow?.isRecorded && !isEditing);
 
@@ -264,8 +354,44 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
 
     setIsSaving(true);
     setFeedback(null);
+    setPhotoError(null);
     try {
-      await onSaveMeter(currentRow.sheetRowNumber, parsedInput);
+      let nextHasPhoto: boolean | undefined = currentRow.hasMeterPhoto;
+      let photoWarning = '';
+
+      // Photo is strictly optional: only touch photo storage if user added/replaced/removed it
+      if (pendingPhoto) {
+        try {
+          const saved = await saveMeterPhoto(
+            tenantId,
+            activePeriode,
+            currentRow.noMeter,
+            pendingPhoto,
+            actorName
+          );
+          setSavedPhoto(saved);
+          setPendingPhoto(null);
+          setPendingPhotoRemoved(false);
+          nextHasPhoto = true;
+        } catch (photoErr) {
+          photoWarning =
+            photoErr instanceof Error
+              ? ' (Angka tersimpan, tetapi foto gagal diunggah.)'
+              : ' (Angka tersimpan, tetapi foto gagal diunggah.)';
+          setPhotoError('Foto gagal diunggah. Anda bisa Edit untuk mencoba ulang.');
+        }
+      } else if (pendingPhotoRemoved && currentRow.hasMeterPhoto) {
+        try {
+          await deleteMeterPhoto(tenantId, activePeriode, currentRow.noMeter);
+          setSavedPhoto(null);
+          setPendingPhotoRemoved(false);
+          nextHasPhoto = false;
+        } catch {
+          photoWarning = ' (Angka tersimpan, tetapi foto lama gagal dihapus.)';
+        }
+      }
+
+      await onSaveMeter(currentRow.sheetRowNumber, parsedInput, nextHasPhoto);
       setIsEditing(false);
 
       const savedLabel = currentRow.nama
@@ -275,7 +401,9 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
 
       setFeedback({
         type: 'success',
-        text: `Tersimpan: ${savedLabel} · ${formatNumber(usage)} m³. Form dikunci agar aman.`,
+        text: `Tersimpan: ${savedLabel} · ${formatNumber(usage)} m³.${
+          nextHasPhoto ? ' Foto terlampir.' : ''
+        } Form dikunci agar aman.${photoWarning}`,
       });
     } catch (err) {
       const msg =
@@ -502,7 +630,7 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
                   <p className="mt-0.5 truncate text-xs text-slate-500">
                     {row.alamat || 'Alamat belum diisi'}
                   </p>
-                  <div className="mt-2.5">
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                     {row.isRecorded ? (
                       <span className="inline-block rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold tracking-wide text-emerald-700">
                         TERCATAT · {formatNumber(row.meterAkhir ?? 0)} M³
@@ -510,6 +638,12 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
                     ) : (
                       <span className="inline-block rounded-md border border-slate-200 bg-slate-100 px-2.5 py-1 text-[11px] font-bold tracking-wide text-slate-600">
                         BELUM DICATAT
+                      </span>
+                    )}
+                    {row.hasMeterPhoto && (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-[10px] font-bold text-blue-700">
+                        <Camera className="h-3 w-3" />
+                        <span>Foto</span>
                       </span>
                     )}
                   </div>
@@ -904,6 +1038,141 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
               </div>
             </div>
 
+            {/* Optional Meter Photo Capture Card */}
+            <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5">
+              <input
+                ref={cameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handlePhotoFileChange}
+                className="hidden"
+              />
+              <input
+                ref={galleryInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handlePhotoFileChange}
+                className="hidden"
+              />
+
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Camera className="h-4 w-4 text-slate-600 shrink-0" />
+                  <span className="text-xs font-bold text-slate-800">
+                    Foto Meteran
+                  </span>
+                  <span className="text-[11px] font-medium text-slate-500">
+                    (Opsional)
+                  </span>
+                </div>
+                {activePhotoPreview && (
+                  <span className="font-mono-num text-[11px] font-semibold text-emerald-700">
+                    {formatPhotoSizeKb(activePhotoPreview.sizeBytes)}
+                  </span>
+                )}
+              </div>
+
+              {isLoadingPhoto ? (
+                <div className="mt-2.5 flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white py-5 text-xs text-slate-500">
+                  <Loader2 className="h-4 w-4 animate-spin text-blue-700" />
+                  <span>Memuat foto meteran...</span>
+                </div>
+              ) : isCompressingPhoto ? (
+                <div className="mt-2.5 flex items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 py-5 text-xs font-medium text-blue-800">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Mengompres foto agar ringan...</span>
+                </div>
+              ) : activePhotoPreview ? (
+                <div className="mt-2.5 flex items-center gap-3 rounded-xl border border-slate-200 bg-white p-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowPhotoViewer(true)}
+                    className="relative h-20 w-20 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    aria-label="Perbesar foto meteran"
+                  >
+                    <img
+                      src={activePhotoPreview.photoDataUrl}
+                      alt={`Foto meteran ${currentRow.noMeter}`}
+                      className="h-full w-full object-cover"
+                    />
+                  </button>
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <p className="text-xs font-semibold text-slate-800">
+                      {pendingPhoto ? 'Foto siap disimpan' : 'Foto meteran tersimpan'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowPhotoViewer(true)}
+                      className="block text-[11px] font-semibold text-blue-700 hover:underline"
+                    >
+                      Ketuk foto untuk perbesar
+                    </button>
+                    {!isMeterLocked && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => cameraInputRef.current?.click()}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <Camera className="h-3.5 w-3.5" />
+                          <span>Foto Ulang</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPendingPhoto(null);
+                            if (savedPhoto) {
+                              setPendingPhotoRemoved(true);
+                            }
+                            setPhotoError(null);
+                          }}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Hapus</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : isMeterLocked ? (
+                <p className="mt-2 text-xs text-slate-500">
+                  Tidak ada foto dilampirkan. Klik Edit Angka Meteran jika ingin menambahkan foto.
+                </p>
+              ) : (
+                <div className="mt-2.5 space-y-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => cameraInputRef.current?.click()}
+                      className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-white px-3 text-xs font-bold text-blue-800 hover:bg-blue-50"
+                    >
+                      <Camera className="h-4 w-4 shrink-0" />
+                      <span>Ambil Foto</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => galleryInputRef.current?.click()}
+                      className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      <ImageIcon className="h-4 w-4 shrink-0" />
+                      <span>Dari Galeri</span>
+                    </button>
+                  </div>
+                  <p className="text-center text-[11px] text-slate-500">
+                    Boleh langsung tekan Simpan Meteran tanpa foto.
+                  </p>
+                </div>
+              )}
+
+              {photoError && (
+                <p className="mt-2 text-xs font-semibold text-red-700">
+                  {photoError}
+                </p>
+              )}
+            </div>
+
             {/* Save Button + Edit Button Below When Locked */}
             {isMeterLocked ? (
               <div className="mt-5 space-y-2.5">
@@ -951,6 +1220,9 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
                           ? String(currentRow.meterAkhir)
                           : ''
                       );
+                      setPendingPhoto(null);
+                      setPendingPhotoRemoved(false);
+                      setPhotoError(null);
                       setFeedback(null);
                     }}
                     className="flex h-11 w-full items-center justify-center rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50"
@@ -978,7 +1250,7 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
                 onClick={() => goToRelative(1)}
                 className="flex h-12 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
               >
-                <span>Lewati</span>
+                <span>Selanjutnya</span>
                 <SkipForward className="h-4 w-4" />
               </button>
             </div>
@@ -1055,6 +1327,51 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
         organizationProfile={organizationProfile}
         onClose={() => setShowReceiptModal(false)}
       />
+
+      {showPhotoViewer && activePhotoPreview && currentRow && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pratinjau foto meteran"
+          onClick={() => setShowPhotoViewer(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-bold text-slate-900">
+                  {currentRow.noMeter} · {currentRow.nama || 'Pelanggan'}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  {activePeriode}
+                  {currentRow.meterAkhir !== null
+                    ? ` · Stand ${formatNumber(currentRow.meterAkhir)} m³`
+                    : ''}
+                  {` · ${formatPhotoSizeKb(activePhotoPreview.sizeBytes)}`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPhotoViewer(false)}
+                aria-label="Tutup foto"
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="bg-slate-950 flex items-center justify-center max-h-[70dvh] overflow-auto">
+              <img
+                src={activePhotoPreview.photoDataUrl}
+                alt={`Foto meteran ${currentRow.noMeter}`}
+                className="max-h-[70dvh] w-auto object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

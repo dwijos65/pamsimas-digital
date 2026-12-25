@@ -7,6 +7,7 @@ import {
   Building2,
   CalendarClock,
   CalendarDays,
+  Camera,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -17,6 +18,7 @@ import {
   FileSpreadsheet,
   Globe,
   KeyRound,
+  Loader2,
   LogOut,
   MessageCircle,
   Pencil,
@@ -86,6 +88,11 @@ import { getShareableBaseUrl } from '../services/authErrorHelper';
 import { AdminAccessModal } from './AdminAccessModal';
 import { ConfirmModal } from './ConfirmModal';
 import { FieldModePage } from './FieldModePage';
+import {
+  formatPhotoSizeKb,
+  getMeterPhoto,
+  type StoredMeterPhoto,
+} from '../services/meterPhotos';
 import {
   GoogleSheetsModal,
   type LinkedGoogleSheet,
@@ -308,6 +315,12 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   const [draftFineDay, setDraftFineDay] = useState<number>(1);
   const [editingDraft, setEditingDraft] = useState<MeterRecord | null>(null);
   const [editDraftError, setEditDraftError] = useState<string | null>(null);
+  const [photoViewerState, setPhotoViewerState] = useState<{
+    row: MeterRecord;
+    photo: StoredMeterPhoto | null;
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
 
   // Add Customer Modal (5 fields: Nomor Pelanggan, Nama, Nomor WA, Alamat, Stand Meter Terakhir)
   const [showAddCustomerModal, setShowAddCustomerModal] = useState(false);
@@ -1137,11 +1150,56 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     }
   };
 
-  const handleSaveFieldMeter = async (sheetRowNumber: number, meterAkhir: number) => {
+  const handleOpenAdminPhotoViewer = (targetRow: MeterRecord) => {
+    setPhotoViewerState({
+      row: targetRow,
+      photo: null,
+      loading: true,
+      error: null,
+    });
+    getMeterPhoto(tenant?.tenantId, targetRow.periode || activePeriode, targetRow.noMeter)
+      .then((photo) => {
+        setPhotoViewerState((prev) =>
+          prev && prev.row.noMeter === targetRow.noMeter
+            ? {
+                ...prev,
+                photo,
+                loading: false,
+                error: photo ? null : 'Foto tidak ditemukan di penyimpanan.',
+              }
+            : prev
+        );
+      })
+      .catch(() => {
+        setPhotoViewerState((prev) =>
+          prev && prev.row.noMeter === targetRow.noMeter
+            ? {
+                ...prev,
+                photo: null,
+                loading: false,
+                error: 'Gagal memuat foto meteran.',
+              }
+            : prev
+        );
+      });
+  };
+
+  const handleSaveFieldMeter = async (
+    sheetRowNumber: number,
+    meterAkhir: number,
+    hasMeterPhoto?: boolean
+  ) => {
     updateWorkbookRows((prevRows) =>
-      prevRows.map((r) =>
-        r.sheetRowNumber === sheetRowNumber ? { ...r, meterAkhir } : r
-      )
+      prevRows.map((r) => {
+        if (r.sheetRowNumber !== sheetRowNumber) return r;
+        const next: MeterRecord = { ...r, meterAkhir };
+        if (hasMeterPhoto === true) {
+          next.hasMeterPhoto = true;
+        } else if (hasMeterPhoto === false) {
+          delete next.hasMeterPhoto;
+        }
+        return next;
+      })
     );
   };
 
@@ -2245,6 +2303,8 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       <FieldModePage
         rows={computedRows}
         workspaceTitle={workbook.title}
+        tenantId={tenant?.tenantId || null}
+        actorName={activeOrgProfile.treasurerName || adminEmail || 'Petugas'}
         organizationName={activeOrgProfile.name || tenant?.name || workbook.title}
         organizationProfile={activeOrgProfile}
         activePeriode={activePeriode}
@@ -3290,6 +3350,16 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                       <Printer className="h-3.5 w-3.5" />
                       <span>Struk</span>
                     </button>
+                    {row.hasMeterPhoto && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenAdminPhotoViewer(row)}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 sm:px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                      >
+                        <Camera className="h-3.5 w-3.5 text-blue-700" />
+                        <span>Foto</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleDeleteRowRequest(row)}
@@ -4124,6 +4194,16 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                       </span>
                     </div>
                   </div>
+                  {editingDraft.hasMeterPhoto && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenAdminPhotoViewer(editingDraft)}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-800 hover:bg-blue-100"
+                    >
+                      <Camera className="h-4 w-4" />
+                      <span>Lihat Foto Meteran</span>
+                    </button>
+                  )}
                 </div>
 
                 <div className="flex shrink-0 items-center justify-end gap-2 border-t border-slate-100 bg-slate-50 px-4 py-3 sm:px-6">
@@ -4146,6 +4226,64 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
           </div>
         );
       })()}
+
+      {photoViewerState && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Foto meteran pelanggan"
+          onClick={() => setPhotoViewerState(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/75 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-bold text-slate-900">
+                  {photoViewerState.row.noMeter} · {photoViewerState.row.nama || 'Pelanggan'}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  {photoViewerState.row.periode || activePeriode}
+                  {photoViewerState.row.meterAkhir !== null
+                    ? ` · Stand ${formatNumber(photoViewerState.row.meterAkhir)} m³`
+                    : ''}
+                  {photoViewerState.photo
+                    ? ` · ${formatPhotoSizeKb(photoViewerState.photo.sizeBytes)}`
+                    : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPhotoViewerState(null)}
+                aria-label="Tutup foto"
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="flex min-h-[220px] max-h-[70dvh] items-center justify-center bg-slate-950 overflow-auto">
+              {photoViewerState.loading ? (
+                <div className="flex items-center gap-2 text-xs text-slate-300 py-10">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Memuat foto meteran...</span>
+                </div>
+              ) : photoViewerState.photo ? (
+                <img
+                  src={photoViewerState.photo.photoDataUrl}
+                  alt={`Foto meteran ${photoViewerState.row.noMeter}`}
+                  className="max-h-[70dvh] w-auto object-contain"
+                />
+              ) : (
+                <p className="p-6 text-center text-xs text-slate-300">
+                  {photoViewerState.error || 'Foto tidak tersedia.'}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
