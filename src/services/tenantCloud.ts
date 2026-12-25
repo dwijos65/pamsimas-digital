@@ -199,7 +199,7 @@ function sanitizeRowForFirestore(row: MeterRecord, idx: number): MeterRecord {
   return {
     sheetRowNumber: Number.isFinite(row.sheetRowNumber) ? row.sheetRowNumber : idx + 2,
     no: Number.isFinite(row.no) ? row.no : idx + 1,
-    noMeter: String(row.noMeter || `TTM-${String(idx + 1).padStart(3, '0')}`).trim().slice(0, 40),
+    noMeter: String(row.noMeter ?? '').trim().slice(0, 40),
     nama: String(row.nama || '').trim().slice(0, 120),
     alamat: String(row.alamat || '').trim().slice(0, 160),
     noWa: String(row.noWa || '').trim().slice(0, 40),

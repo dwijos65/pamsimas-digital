@@ -948,13 +948,32 @@ export function detectColumnMapping(headerRow: unknown[]): {
     return normalized.findIndex((h) => keywords.some((kw) => h.includes(kw)));
   };
 
-  let noMeterCol = findExactOrPartial([
-    'no meter',
-    'no. meter',
-    'nometer',
-    'nomor meter',
-    'id meter',
-  ]);
+  const findNoMeterCol = (): number => {
+    const kws = [
+      'nomor pelanggan',
+      'no. pelanggan',
+      'no pelanggan',
+      'id pelanggan',
+      'no meter',
+      'no. meter',
+      'nomor meter',
+      'nometer',
+      'id meter',
+      'nomor id',
+      'no id',
+    ];
+    for (const kw of kws) {
+      const exactIdx = normalized.findIndex((h) => h === kw);
+      if (exactIdx >= 0) return exactIdx;
+    }
+    for (const kw of kws) {
+      const partialIdx = normalized.findIndex((h) => h.includes(kw));
+      if (partialIdx >= 0) return partialIdx;
+    }
+    return -1;
+  };
+
+  let noMeterCol = findNoMeterCol();
   if (noMeterCol < 0) noMeterCol = 1;
 
   let noCol = normalized.findIndex(
@@ -962,8 +981,26 @@ export function detectColumnMapping(headerRow: unknown[]): {
   );
   if (noCol < 0) noCol = 0;
 
-  const namaCol = findExactOrPartial(['nama', 'pelanggan', 'warga']);
-  const alamatCol = findExactOrPartial(['alamat', 'rt', 'rw', 'dusun', 'blok']);
+  let namaCol = normalized.findIndex(
+    (h, idx) =>
+      idx !== noMeterCol &&
+      ['nama pelanggan', 'nama lengkap', 'nama', 'warga'].some((kw) => h.includes(kw))
+  );
+  if (namaCol < 0) {
+    namaCol = normalized.findIndex(
+      (h, idx) => idx !== noMeterCol && h.includes('pelanggan')
+    );
+  }
+  let alamatCol = normalized.findIndex(
+    (h, idx) =>
+      idx !== noMeterCol &&
+      ['alamat', 'rt/rw', 'rt', 'rw', 'blok'].some((kw) => h.includes(kw))
+  );
+  if (alamatCol < 0) {
+    alamatCol = normalized.findIndex(
+      (h, idx) => idx !== noMeterCol && h.includes('dusun')
+    );
+  }
   const meterAwalCol = findExactOrPartial(['meter awal', 'stand awal', 'awal']);
   const meterAkhirCol = findExactOrPartial(['meter akhir', 'stand akhir', 'akhir']);
   const pemakaianCol = findExactOrPartial(['pemakaian', 'pakai', 'volume', 'kubik']);
@@ -1101,6 +1138,7 @@ export async function readSheetData(
 
     const noVal = parseNumericCell(raw[mapping.noCol]);
     const noMeterVal = String(raw[mapping.noMeterCol] ?? '').trim();
+    if (!noMeterVal) continue;
     const namaVal = String(raw[mapping.namaCol] ?? '').trim();
     const alamatVal = String(raw[mapping.alamatCol] ?? '').trim();
     const noWaVal = missingWaHeader ? '' : String(raw[mapping.noWaCol] ?? '').trim();
@@ -1114,7 +1152,7 @@ export async function readSheetData(
     rows.push({
       sheetRowNumber: i + 1,
       no: noVal ?? i,
-      noMeter: noMeterVal || `TTM-${String(i).padStart(3, '0')}`,
+      noMeter: noMeterVal,
       nama: namaVal,
       alamat: alamatVal,
       noWa: noWaVal,
@@ -1866,19 +1904,107 @@ export async function syncAllRowsToGoogleSheet(
   };
 }
 
+export const DUSUN_CODE_MAP: Record<string, string> = {
+  A: 'Plesungan Raya',
+  B: 'Bonorejo',
+  C: 'Plesungan',
+  D: 'Malangrejo',
+};
+
+export const DUSUN_FILTER_OPTIONS = [
+  { code: 'A', name: 'Plesungan Raya', label: 'A · Plesungan Raya' },
+  { code: 'B', name: 'Bonorejo', label: 'B · Bonorejo' },
+  { code: 'C', name: 'Plesungan', label: 'C · Plesungan' },
+  { code: 'D', name: 'Malangrejo', label: 'D · Malangrejo' },
+] as const;
+
+export function normalizeCustomerCodeKey(noMeter?: string | null): string {
+  return String(noMeter ?? '').trim().toUpperCase();
+}
+
+export function getDusunFromCustomerCode(
+  noMeter?: string | null
+): { code: string; name: string } | null {
+  const cleaned = normalizeCustomerCodeKey(noMeter);
+  if (!cleaned) return null;
+  const match = cleaned.match(/^([A-D])(?:[.\-\s_]|$|\d)/);
+  if (!match) return null;
+  const code = match[1];
+  const name = DUSUN_CODE_MAP[code];
+  return name ? { code, name } : null;
+}
+
+export interface ImportFailureItem {
+  excelRowNumber: number;
+  noMeter: string;
+  nama: string;
+  reason: string;
+}
+
+export interface ImportPresentColumns {
+  no: boolean;
+  nama: boolean;
+  alamat: boolean;
+  noWa: boolean;
+  meterAwal: boolean;
+  meterAkhir: boolean;
+  harga: boolean;
+  telatBulan: boolean;
+  status: boolean;
+  periode: boolean;
+}
+
+export interface ExcelImportResult {
+  rows: MeterRecord[];
+  failed: ImportFailureItem[];
+  presentColumns: ImportPresentColumns;
+  missingNoMeterHeader: boolean;
+  totalDataRows: number;
+}
+
+function isCustomerCodeQuery(query: string): boolean {
+  const trimmed = query.trim();
+  if (!trimmed) return false;
+  return (
+    /^\d+$/.test(trimmed) ||
+    /^ttm/i.test(trimmed) ||
+    /^[a-z]\.?$/i.test(trimmed) ||
+    /^[a-z]+[.\-_]\d*$/i.test(trimmed) ||
+    /^[a-d]\d+$/i.test(trimmed)
+  );
+}
+
 export function matchMeterNumber(candidate: string, query: string): boolean {
   const normCandidate = candidate.trim().toUpperCase();
   const normQuery = query.trim().toUpperCase();
   if (!normQuery) return false;
   if (normCandidate === normQuery) return true;
 
-  const compactCand = normCandidate.replace(/[\s-]/g, '');
-  const compactQuery = normQuery.replace(/[\s-]/g, '');
-  if (compactCand === compactQuery) return true;
+  const compactCand = normCandidate.replace(/[\s.\-_]/g, '');
+  const compactQuery = normQuery.replace(/[\s.\-_]/g, '');
+  if (compactCand && compactCand === compactQuery) return true;
+
+  if (/^[A-Z]+\.$/.test(normQuery) && normCandidate.startsWith(normQuery)) {
+    return true;
+  }
+
+  if (
+    /^[A-Z]+[.\-_]\d+$/.test(normQuery) ||
+    /^[A-D]\d+$/.test(normQuery)
+  ) {
+    if (normCandidate.startsWith(normQuery) || compactCand.startsWith(compactQuery)) {
+      return true;
+    }
+    const qParts = normQuery.match(/^([A-Z]+)[.\-_]?(\d+)$/);
+    const cParts = normCandidate.match(/^([A-Z]+)[.\-_]?0*(\d+)$/);
+    if (qParts && cParts && qParts[1] === cParts[1] && parseInt(qParts[2], 10) === parseInt(cParts[2], 10)) {
+      return true;
+    }
+  }
 
   if (/^\d+$/.test(normQuery)) {
     const queryNum = parseInt(normQuery, 10);
-    const tailMatch = normCandidate.match(/^(?:TTM[-_\s]*)?0*(\d+)$/);
+    const tailMatch = normCandidate.match(/^(?:(?:TTM|[A-Z]+)[.\-_\s]*)?0*(\d+)$/);
     if (tailMatch && parseInt(tailMatch[1], 10) === queryNum) {
       return true;
     }
@@ -1910,7 +2036,7 @@ export function searchMeterCustomers<T extends { noMeter: string; nama: string }
     }
 
     const meterMatches = records.filter((r) => matchMeterNumber(r.noMeter, trimmed));
-    if (meterMatches.length > 0 && (mode === 'meter' || /^\d+$/.test(trimmed) || /^ttm/i.test(trimmed))) {
+    if (meterMatches.length > 0 && (mode === 'meter' || isCustomerCodeQuery(trimmed))) {
       return meterMatches;
     }
 
@@ -2062,7 +2188,8 @@ export function exportRowsToExcel(
 ): void {
   const headers = [
     'No',
-    'Nomor ID',
+    'Nomor Pelanggan',
+    'Dusun',
     'Nama Pelanggan',
     'Alamat / RT-RW',
     'Meter Awal',
@@ -2082,6 +2209,7 @@ export function exportRowsToExcel(
   const dataRows = rows.map((r) => [
     r.no,
     r.noMeter,
+    getDusunFromCustomerCode(r.noMeter)?.name || '',
     r.nama,
     r.alamat,
     r.meterAwal,
@@ -2099,6 +2227,14 @@ export function exportRowsToExcel(
   ]);
 
   const worksheet = XLSX.utils.aoa_to_sheet([headers, ...dataRows]);
+  // Ensure Nomor Pelanggan column is stored strictly as text in exported Excel files
+  for (let i = 0; i < dataRows.length; i++) {
+    const cellRef = XLSX.utils.encode_cell({ r: i + 1, c: 1 });
+    if (worksheet[cellRef]) {
+      worksheet[cellRef].t = 's';
+      worksheet[cellRef].z = '@';
+    }
+  }
   const workbook = XLSX.utils.book_new();
   const safeSheetName = (periode || 'Tagihan').replace(/[\\/?*[\]:]/g, '-').slice(0, 31);
   XLSX.utils.book_append_sheet(workbook, worksheet, safeSheetName || 'Tagihan');
@@ -2111,22 +2247,49 @@ export function exportRowsToExcel(
 
 export function downloadCustomerTemplateExcel(organizationName?: string): void {
   const headers = [
+    'Nomor Pelanggan',
     'Nama Pelanggan',
     'Nomor WA',
     'Alamat',
     'Stand Meter Terakhir',
   ];
 
-  const worksheet = XLSX.utils.aoa_to_sheet([headers]);
+  const exampleRows = [
+    ['A.001', 'Contoh Warga Plesungan Raya', '081234567890', 'RT 01 / RW 01', '0'],
+  ];
+
+  const worksheet = XLSX.utils.aoa_to_sheet([headers, ...exampleRows]);
+  // Format column A (Nomor Pelanggan) explicitly as text so leading zeros & dots are preserved
+  for (let r = 0; r <= 500; r++) {
+    const ref = XLSX.utils.encode_cell({ r, c: 0 });
+    if (worksheet[ref]) {
+      worksheet[ref].t = 's';
+      worksheet[ref].z = '@';
+    }
+  }
   worksheet['!cols'] = [
-    { wch: 26 },
     { wch: 18 },
-    { wch: 30 },
+    { wch: 28 },
+    { wch: 18 },
+    { wch: 28 },
     { wch: 22 },
   ];
 
+  const guideRows = [
+    ['KODE', 'NAMA DUSUN', 'CONTOH NOMOR'],
+    ['A', 'Plesungan Raya', 'A.001, A.002'],
+    ['B', 'Bonorejo', 'B.001, B.002'],
+    ['C', 'Plesungan', 'C.001, C.002'],
+    ['D', 'Malangrejo', 'D.001, D.002'],
+    ['', '', ''],
+    ['Catatan', 'Kolom "Nomor Pelanggan" wajib diisi sesuai buku manual. Simpan sebagai teks agar angka 0 di depan dan titik tetap utuh.', ''],
+  ];
+  const guideSheet = XLSX.utils.aoa_to_sheet(guideRows);
+  guideSheet['!cols'] = [{ wch: 14 }, { wch: 48 }, { wch: 18 }];
+
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Data Pelanggan');
+  XLSX.utils.book_append_sheet(workbook, guideSheet, 'Kode Dusun');
 
   const safeOrg = (organizationName || 'PAMSIMAS')
     .trim()
@@ -2135,59 +2298,115 @@ export function downloadCustomerTemplateExcel(organizationName?: string): void {
   XLSX.writeFile(workbook, `Template-Pelanggan-${safeOrg || 'PAMSIMAS'}.xlsx`);
 }
 
-function mapSheetMatrixToMeterRows(
+function mapSheetMatrixToImportResult(
   matrix: string[][],
   defaultPrice = DEFAULT_TIER_TARIFF.tier1Price,
   defaultPeriode = getCurrentIndonesianPeriode()
-): MeterRecord[] {
-  const nonEmptyRows = matrix.filter((row) =>
-    row.some((cell) => String(cell ?? '').trim() !== '')
-  );
-  if (nonEmptyRows.length < 2) return [];
+): ExcelImportResult {
+  const emptyPresent: ImportPresentColumns = {
+    no: false,
+    nama: false,
+    alamat: false,
+    noWa: false,
+    meterAwal: false,
+    meterAkhir: false,
+    harga: false,
+    telatBulan: false,
+    status: false,
+    periode: false,
+  };
 
-  // Detect header row within first 10 rows (handles Excel files with title rows)
-  let headerRowIdx = 0;
-  for (let i = 0; i < Math.min(10, nonEmptyRows.length); i++) {
-    const joined = nonEmptyRows[i].map((c) => String(c ?? '').toLowerCase()).join(' ');
+  // Preserve original 1-based Excel row numbers
+  const indexedNonEmpty = matrix
+    .map((cols, idx) => ({ cols, excelRowNumber: idx + 1 }))
+    .filter(({ cols }) => cols.some((cell) => String(cell ?? '').trim() !== ''));
+
+  if (indexedNonEmpty.length < 2) {
+    return {
+      rows: [],
+      failed: [],
+      presentColumns: emptyPresent,
+      missingNoMeterHeader: false,
+      totalDataRows: 0,
+    };
+  }
+
+  // Detect header row within first 10 non-empty rows (handles Excel files with title rows)
+  let headerEntryIdx = 0;
+  for (let i = 0; i < Math.min(10, indexedNonEmpty.length); i++) {
+    const joined = indexedNonEmpty[i].cols
+      .map((c) => String(c ?? '').toLowerCase())
+      .join(' ');
     if (
+      joined.includes('nomor pelanggan') ||
+      joined.includes('no pelanggan') ||
+      joined.includes('no. pelanggan') ||
       joined.includes('nama') ||
       joined.includes('no meter') ||
       joined.includes('nomor id') ||
       joined.includes('meter awal') ||
       joined.includes('stand meter')
     ) {
-      headerRowIdx = i;
+      headerEntryIdx = i;
       break;
     }
   }
 
-  const headerCols = nonEmptyRows[headerRowIdx].map((h) =>
+  const headerCols = indexedNonEmpty[headerEntryIdx].cols.map((h) =>
     String(h ?? '').trim().toLowerCase()
   );
 
-  const findIdx = (kws: string[], fallback: number) => {
-    const idx = headerCols.findIndex((h) => kws.some((k) => h.includes(k)));
-    return idx >= 0 ? idx : fallback;
+  const findPriorityIdx = (kws: string[], excludeIdx = -1): number => {
+    for (const kw of kws) {
+      const exact = headerCols.findIndex((h, idx) => idx !== excludeIdx && h === kw);
+      if (exact >= 0) return exact;
+    }
+    for (const kw of kws) {
+      const partial = headerCols.findIndex((h, idx) => idx !== excludeIdx && h.includes(kw));
+      if (partial >= 0) return partial;
+    }
+    return -1;
   };
 
-  const noMeterIdx = findIdx(
-    ['no meter', 'no. meter', 'nomor meter', 'nometer', 'nomor id', 'no id', 'id pelanggan'],
-    -1
-  );
+  const noMeterIdx = findPriorityIdx([
+    'nomor pelanggan',
+    'no. pelanggan',
+    'no pelanggan',
+    'id pelanggan',
+    'no meter',
+    'no. meter',
+    'nomor meter',
+    'nometer',
+    'nomor id',
+    'no id',
+    'id meter',
+  ]);
+
   const noIdx = headerCols.findIndex(
-    (h, idx) => idx !== noMeterIdx && (h === 'no' || h === 'no.' || h === 'nomor')
-  );
-  const namaIdx = findIdx(['nama pelanggan', 'nama', 'pelanggan'], 0);
-  const alamatIdx = findIdx(['alamat', 'rt', 'rw', 'dusun'], -1);
-  const waIdx = headerCols.findIndex(
-    (h) => h.includes('wa') || h.includes('hp') || h.includes('telepon') || h.includes('telp')
+    (h, idx) => idx !== noMeterIdx && (h === 'no' || h === 'no.' || h === 'nomor' || h === 'urut')
   );
 
-  const explicitAwalIdx = findIdx(['meter awal', 'stand awal', 'awal'], -1);
-  const explicitAkhirIdx = findIdx(['meter akhir', 'stand akhir'], -1);
-  const lastMeterIdx = findIdx(
+  let namaIdx = findPriorityIdx(['nama pelanggan', 'nama lengkap', 'nama', 'warga'], noMeterIdx);
+  if (namaIdx < 0) {
+    namaIdx = findPriorityIdx(['pelanggan'], noMeterIdx);
+  }
+
+  let alamatIdx = findPriorityIdx(['alamat', 'rt/rw', 'rt', 'rw', 'blok'], noMeterIdx);
+  if (alamatIdx < 0) {
+    alamatIdx = findPriorityIdx(['dusun'], noMeterIdx);
+  }
+
+  const waIdx = headerCols.findIndex(
+    (h, idx) =>
+      idx !== noMeterIdx &&
+      (h.includes('wa') || h.includes('hp') || h.includes('telepon') || h.includes('telp'))
+  );
+
+  const explicitAwalIdx = findPriorityIdx(['meter awal', 'stand awal', 'awal'], noMeterIdx);
+  const explicitAkhirIdx = findPriorityIdx(['meter akhir', 'stand akhir'], noMeterIdx);
+  const lastMeterIdx = findPriorityIdx(
     ['stand meter terakhir', 'meter terakhir', 'stand terakhir', 'stand meter'],
-    -1
+    noMeterIdx
   );
 
   // If importing simple customer template ("Stand Meter Terakhir" without "Meter Awal"),
@@ -2197,26 +2416,84 @@ function mapSheetMatrixToMeterRows(
     explicitAkhirIdx >= 0
       ? explicitAkhirIdx
       : explicitAwalIdx >= 0
-      ? findIdx(['akhir'], -1)
+      ? findPriorityIdx(['akhir'], noMeterIdx)
       : -1;
 
-  const hargaIdx = findIdx(['harga', 'tarif'], -1);
+  const hargaIdx = findPriorityIdx(['harga', 'tarif'], noMeterIdx);
   const telatIdx = headerCols.findIndex(
-    (h) => h.includes('telat') || h.includes('tunggakan')
+    (h, idx) => idx !== noMeterIdx && (h.includes('telat') || h.includes('tunggakan'))
   );
-  const statusIdx = findIdx(['status', 'lunas'], -1);
-  const periodeIdx = findIdx(['periode', 'bulan'], -1);
+  const statusIdx = findPriorityIdx(['status', 'lunas'], noMeterIdx);
+  const periodeIdx = findPriorityIdx(['periode', 'bulan'], noMeterIdx);
+
+  const presentColumns: ImportPresentColumns = {
+    no: noIdx >= 0,
+    nama: namaIdx >= 0,
+    alamat: alamatIdx >= 0,
+    noWa: waIdx >= 0,
+    meterAwal: awalIdx >= 0,
+    meterAkhir: akhirIdx >= 0,
+    harga: hargaIdx >= 0,
+    telatBulan: telatIdx >= 0,
+    status: statusIdx >= 0,
+    periode: periodeIdx >= 0,
+  };
+
+  if (noMeterIdx < 0) {
+    const failedRows: ImportFailureItem[] = indexedNonEmpty
+      .slice(headerEntryIdx + 1)
+      .map(({ cols, excelRowNumber }) => ({
+        excelRowNumber,
+        noMeter: '',
+        nama: namaIdx >= 0 ? String(cols[namaIdx] ?? '').trim() : '',
+        reason: 'Kolom "Nomor Pelanggan" tidak ditemukan di baris judul Excel.',
+      }));
+    return {
+      rows: [],
+      failed: failedRows,
+      presentColumns,
+      missingNoMeterHeader: true,
+      totalDataRows: failedRows.length,
+    };
+  }
 
   const records: MeterRecord[] = [];
+  const failed: ImportFailureItem[] = [];
+  const seenKeys = new Map<string, number>();
+  let totalDataRows = 0;
   let seq = 1;
-  for (let i = headerRowIdx + 1; i < nonEmptyRows.length; i++) {
-    const cols = nonEmptyRows[i];
-    const rawNoMeter = noMeterIdx >= 0 ? String(cols[noMeterIdx] ?? '').trim() : '';
+
+  for (let i = headerEntryIdx + 1; i < indexedNonEmpty.length; i++) {
+    const { cols, excelRowNumber } = indexedNonEmpty[i];
+    const noMeter = String(cols[noMeterIdx] ?? '').trim();
     const nama = namaIdx >= 0 ? String(cols[namaIdx] ?? '').trim() : '';
     const alamat = alamatIdx >= 0 ? String(cols[alamatIdx] ?? '').trim() : '';
-    if (!nama && !rawNoMeter) continue;
+    totalDataRows++;
 
-    const noMeter = rawNoMeter || `TTM-${String(seq).padStart(3, '0')}`;
+    // Never auto-generate customer numbers! Skip & report rows with empty Nomor Pelanggan.
+    if (!noMeter) {
+      failed.push({
+        excelRowNumber,
+        noMeter: '',
+        nama,
+        reason: 'Kolom "Nomor Pelanggan" kosong.',
+      });
+      continue;
+    }
+
+    const codeKey = normalizeCustomerCodeKey(noMeter);
+    const prevExcelRow = seenKeys.get(codeKey);
+    if (prevExcelRow !== undefined) {
+      failed.push({
+        excelRowNumber,
+        noMeter,
+        nama,
+        reason: `Nomor pelanggan "${noMeter}" duplikat di file Excel (sama dengan baris ${prevExcelRow}).`,
+      });
+      continue;
+    }
+    seenKeys.set(codeKey, excelRowNumber);
+
     const meterAwal =
       awalIdx >= 0
         ? Math.max(0, Number(String(cols[awalIdx] ?? '0').replace(/[^\d.-]/g, '')) || 0)
@@ -2267,7 +2544,53 @@ function mapSheetMatrixToMeterRows(
     seq++;
   }
 
-  return records;
+  return {
+    rows: records,
+    failed,
+    presentColumns,
+    missingNoMeterHeader: false,
+    totalDataRows,
+  };
+}
+
+export function parseCsvToImportResult(
+  csvText: string,
+  defaultPrice = DEFAULT_TIER_TARIFF.tier1Price,
+  defaultPeriode = getCurrentIndonesianPeriode()
+): ExcelImportResult {
+  const cleanText = csvText.replace(/^\uFEFF/, '');
+  const rawLines = cleanText.split(/\r?\n/);
+  const nonEmptyLines = rawLines.filter((l) => l.trim() !== '');
+
+  if (nonEmptyLines.length < 2) {
+    return {
+      rows: [],
+      failed: [],
+      presentColumns: {
+        no: false,
+        nama: false,
+        alamat: false,
+        noWa: false,
+        meterAwal: false,
+        meterAkhir: false,
+        harga: false,
+        telatBulan: false,
+        status: false,
+        periode: false,
+      },
+      missingNoMeterHeader: false,
+      totalDataRows: 0,
+    };
+  }
+
+  const firstLine = nonEmptyLines[0];
+  const delimiter =
+    (firstLine.match(/;/g)?.length || 0) > (firstLine.match(/,/g)?.length || 0)
+      ? ';'
+      : ',';
+
+  const matrix = rawLines.map((line) => (line.trim() ? splitCsvLine(line, delimiter) : []));
+  return mapSheetMatrixToImportResult(matrix, defaultPrice, defaultPeriode);
 }
 
 export function parseCsvToMeterRows(
@@ -2275,41 +2598,46 @@ export function parseCsvToMeterRows(
   defaultPrice = DEFAULT_TIER_TARIFF.tier1Price,
   defaultPeriode = getCurrentIndonesianPeriode()
 ): MeterRecord[] {
-  const cleanText = csvText.replace(/^\uFEFF/, '');
-  const rawLines = cleanText
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-
-  if (rawLines.length < 2) return [];
-
-  const firstLine = rawLines[0];
-  const delimiter =
-    (firstLine.match(/;/g)?.length || 0) > (firstLine.match(/,/g)?.length || 0)
-      ? ';'
-      : ',';
-
-  const matrix = rawLines.map((line) => splitCsvLine(line, delimiter));
-  return mapSheetMatrixToMeterRows(matrix, defaultPrice, defaultPeriode);
+  return parseCsvToImportResult(csvText, defaultPrice, defaultPeriode).rows;
 }
 
-export async function parseExcelFileToMeterRows(
+export async function parseExcelFileToImportResult(
   file: File,
   defaultPrice = DEFAULT_TIER_TARIFF.tier1Price,
   defaultPeriode = getCurrentIndonesianPeriode()
-): Promise<MeterRecord[]> {
+): Promise<ExcelImportResult> {
   const lowerName = file.name.toLowerCase();
   if (lowerName.endsWith('.csv')) {
     const text = await file.text();
-    return parseCsvToMeterRows(text, defaultPrice, defaultPeriode);
+    return parseCsvToImportResult(text, defaultPrice, defaultPeriode);
   }
 
   const buffer = await file.arrayBuffer();
   const workbook = XLSX.read(buffer, { type: 'array' });
   const firstSheetName = workbook.SheetNames[0];
-  if (!firstSheetName) return [];
+  if (!firstSheetName) {
+    return {
+      rows: [],
+      failed: [],
+      presentColumns: {
+        no: false,
+        nama: false,
+        alamat: false,
+        noWa: false,
+        meterAwal: false,
+        meterAkhir: false,
+        harga: false,
+        telatBulan: false,
+        status: false,
+        periode: false,
+      },
+      missingNoMeterHeader: false,
+      totalDataRows: 0,
+    };
+  }
 
   const sheet = workbook.Sheets[firstSheetName];
+  // raw: false keeps exact formatted text (letters, dots, leading zeros like "A.001")
   const rawMatrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
     header: 1,
     defval: '',
@@ -2319,7 +2647,16 @@ export async function parseExcelFileToMeterRows(
   const matrix: string[][] = rawMatrix.map((row) =>
     Array.isArray(row) ? row.map((cell) => String(cell ?? '').trim()) : []
   );
-  return mapSheetMatrixToMeterRows(matrix, defaultPrice, defaultPeriode);
+  return mapSheetMatrixToImportResult(matrix, defaultPrice, defaultPeriode);
+}
+
+export async function parseExcelFileToMeterRows(
+  file: File,
+  defaultPrice = DEFAULT_TIER_TARIFF.tier1Price,
+  defaultPeriode = getCurrentIndonesianPeriode()
+): Promise<MeterRecord[]> {
+  const res = await parseExcelFileToImportResult(file, defaultPrice, defaultPeriode);
+  return res.rows;
 }
 
 

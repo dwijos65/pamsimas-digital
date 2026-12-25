@@ -48,21 +48,25 @@ import {
   DEFAULT_FINE_CONFIG,
   DEFAULT_TIER_TARIFF,
   downloadCustomerTemplateExcel,
+  DUSUN_FILTER_OPTIONS,
   exportRowsToExcel,
   formatIndonesianDate,
   formatNumber,
   formatRupiah,
   formatThousandInput,
   getCurrentIndonesianPeriode,
+  getDusunFromCustomerCode,
   getFineTargetMonthInfo,
   getSpreadsheetMetadata,
   isFineEffectiveOnDate,
-  parseExcelFileToMeterRows,
+  normalizeCustomerCodeKey,
+  parseExcelFileToImportResult,
   parseThousandInput,
   readSheetData,
   resolveFineEffectiveDate,
   SheetsApiError,
   syncAllRowsToGoogleSheet,
+  type ImportFailureItem,
 } from '../services/sheets';
 import { getAppSessionToken } from '../services/auth';
 import {
@@ -268,8 +272,17 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
+  const [dusunFilter, setDusunFilter] = useState<string>('all');
   const [pageSize, setPageSize] = useState<number>(50);
   const [currentPage, setCurrentPage] = useState<number>(1);
+  const [importSummary, setImportSummary] = useState<{
+    fileName: string;
+    added: number;
+    updated: number;
+    failed: ImportFailureItem[];
+    missingNoMeterHeader: boolean;
+    totalDataRows: number;
+  } | null>(null);
   const [bulkPriceInput, setBulkPriceInput] = useState<string>(
     formatThousandInput(DEFAULT_TIER_TARIFF.tier1Price)
   );
@@ -294,9 +307,11 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   const [draftFineTiming, setDraftFineTiming] = useState<FineStartTiming | null>(null);
   const [draftFineDay, setDraftFineDay] = useState<number>(1);
   const [editingDraft, setEditingDraft] = useState<MeterRecord | null>(null);
+  const [editDraftError, setEditDraftError] = useState<string | null>(null);
 
-  // Add Customer Modal (4 fields: Nama, Nomor WA, Alamat, Stand Meter Terakhir)
+  // Add Customer Modal (5 fields: Nomor Pelanggan, Nama, Nomor WA, Alamat, Stand Meter Terakhir)
   const [showAddCustomerModal, setShowAddCustomerModal] = useState(false);
+  const [newCustNoMeter, setNewCustNoMeter] = useState('');
   const [newCustNama, setNewCustNama] = useState('');
   const [newCustWa, setNewCustWa] = useState('');
   const [newCustAlamat, setNewCustAlamat] = useState('');
@@ -447,9 +462,30 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     };
   }, [computedRows]);
 
+  // Track duplicate customer codes in current period (to flag inline table edits)
+  const duplicateNoMeterKeys = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const r of rows) {
+      const k = normalizeCustomerCodeKey(r.noMeter);
+      if (!k) continue;
+      counts.set(k, (counts.get(k) || 0) + 1);
+    }
+    const dups = new Set<string>();
+    for (const [k, c] of counts.entries()) {
+      if (c > 1) dups.add(k);
+    }
+    return dups;
+  }, [rows]);
+
+  const hasOtherDusunRows = useMemo(
+    () => rows.some((r) => !getDusunFromCustomerCode(r.noMeter)),
+    [rows]
+  );
+
   // Filtered rows
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const compactQ = q.replace(/[\s.\-_]/g, '');
     return computedRows.filter((row) => {
       if (filterMode === 'unrecorded' && row.isRecorded) return false;
       if (filterMode === 'recorded' && !row.isRecorded) return false;
@@ -457,15 +493,27 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       if (filterMode === 'paid' && row.status !== 'Lunas') return false;
       if (filterMode === 'error' && !row.hasError) return false;
 
+      const dusunInfo = getDusunFromCustomerCode(row.noMeter);
+      if (dusunFilter === 'other') {
+        if (dusunInfo) return false;
+      } else if (dusunFilter !== 'all') {
+        if (dusunInfo?.code !== dusunFilter) return false;
+      }
+
       if (!q) return true;
+      const lowerNo = row.noMeter.toLowerCase();
+      const compactNo = lowerNo.replace(/[\s.\-_]/g, '');
+      const dusunName = (dusunInfo?.name || '').toLowerCase();
       return (
-        row.noMeter.toLowerCase().includes(q) ||
+        lowerNo.includes(q) ||
+        (compactQ !== '' && compactNo.includes(compactQ)) ||
+        dusunName.includes(q) ||
         row.nama.toLowerCase().includes(q) ||
         row.noWa.toLowerCase().includes(q) ||
         row.alamat.toLowerCase().includes(q)
       );
     });
-  }, [computedRows, filterMode, searchQuery]);
+  }, [computedRows, filterMode, dusunFilter, searchQuery]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -534,6 +582,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   };
 
   const openAddCustomerModal = () => {
+    setNewCustNoMeter('');
     setNewCustNama('');
     setNewCustWa('');
     setNewCustAlamat('');
@@ -544,6 +593,15 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   };
 
   const handleSubmitNewCustomer = (keepOpen: boolean) => {
+    // Preserve exact text format from manual input (case, dots, leading zeros)
+    const noMeter = newCustNoMeter.trim();
+    if (!noMeter) {
+      setAddCustomerError(
+        'Nomor Pelanggan wajib diisi manual sesuai buku/Excel (contoh: A.001).'
+      );
+      return;
+    }
+
     const nama = newCustNama.trim();
     if (!nama) {
       setAddCustomerError('Nama pelanggan wajib diisi.');
@@ -556,12 +614,24 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       return;
     }
 
+    const targetKey = normalizeCustomerCodeKey(noMeter);
+    const existingDuplicate = rows.find(
+      (r) => normalizeCustomerCodeKey(r.noMeter) === targetKey
+    );
+    if (existingDuplicate) {
+      setAddCustomerError(
+        `Nomor pelanggan "${noMeter}" sudah dipakai oleh ${existingDuplicate.nama || 'pelanggan lain'}. Gunakan nomor yang berbeda.`
+      );
+      return;
+    }
+
     const standMeter = Math.floor(parsedStand);
     const noWa = newCustWa.trim();
     const alamat = newCustAlamat.trim();
+    const dusunLabel = getDusunFromCustomerCode(noMeter)?.name;
+    const dusunSuffix = dusunLabel ? ` · ${dusunLabel}` : '';
 
     if (!workbook) {
-      const noMeter = 'TTM-001';
       const firstRow: MeterRecord = {
         sheetRowNumber: 2,
         no: 1,
@@ -578,17 +648,20 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       };
       onImportRows(newTitle, defaultPeriode, [firstRow]);
       if (keepOpen) {
+        setNewCustNoMeter('');
         setNewCustNama('');
         setNewCustWa('');
         setNewCustAlamat('');
         setNewCustStandMeter('0');
         setAddCustomerError(null);
-        setAddCustomerNotice(`Pelanggan "${nama}" (${noMeter}) berhasil ditambahkan.`);
+        setAddCustomerNotice(
+          `Pelanggan "${nama}" (${noMeter}${dusunSuffix}) berhasil ditambahkan.`
+        );
       } else {
         setShowAddCustomerModal(false);
         setStatusBanner({
           type: 'success',
-          text: `Pelanggan "${nama}" (${noMeter}) berhasil ditambahkan ke ruang kerja.`,
+          text: `Pelanggan "${nama}" (${noMeter}${dusunSuffix}) berhasil ditambahkan ke ruang kerja.`,
         });
       }
       return;
@@ -597,7 +670,6 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     const nextNo = rows.length > 0 ? Math.max(...rows.map((r) => r.no)) + 1 : 1;
     const nextSheetRow =
       rows.length > 0 ? Math.max(...rows.map((r) => r.sheetRowNumber)) + 1 : 2;
-    const noMeter = `TTM-${String(nextNo).padStart(3, '0')}`;
     const newRow: MeterRecord = {
       sheetRowNumber: nextSheetRow,
       no: nextNo,
@@ -617,17 +689,20 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     setCurrentPage(Math.max(1, Math.ceil(newTotal / pageSize)));
 
     if (keepOpen) {
+      setNewCustNoMeter('');
       setNewCustNama('');
       setNewCustWa('');
       setNewCustAlamat('');
       setNewCustStandMeter('0');
       setAddCustomerError(null);
-      setAddCustomerNotice(`Pelanggan "${nama}" (${noMeter}) berhasil ditambahkan.`);
+      setAddCustomerNotice(
+        `Pelanggan "${nama}" (${noMeter}${dusunSuffix}) berhasil ditambahkan.`
+      );
     } else {
       setShowAddCustomerModal(false);
       setStatusBanner({
         type: 'success',
-        text: `Pelanggan "${nama}" (${noMeter}) berhasil ditambahkan.`,
+        text: `Pelanggan "${nama}" (${noMeter}${dusunSuffix}) berhasil ditambahkan.`,
       });
     }
   };
@@ -910,22 +985,149 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     if (!file) return;
 
     try {
-      const parsed = await parseExcelFileToMeterRows(file, defaultPrice, defaultPeriode);
-      if (parsed.length === 0) {
+      const result = await parseExcelFileToImportResult(
+        file,
+        defaultPrice,
+        workbook ? activePeriode : defaultPeriode
+      );
+
+      if (result.totalDataRows === 0 && result.rows.length === 0 && !result.missingNoMeterHeader) {
         setStatusBanner({
           type: 'error',
           text: 'File Excel kosong atau format kolom tidak terbaca.',
         });
         return;
       }
-      const cleanName =
-        file.name.replace(/\.(xlsx|xls|csv)$/i, '') || 'Buku Meteran Air';
-      const resolvedTitle = tenant?.name ? `${tenant.name} - Buku Meteran` : cleanName;
-      const detectedPeriode = parsed.find((r) => r.periode)?.periode || defaultPeriode;
-      onImportRows(resolvedTitle, detectedPeriode, parsed);
+
+      if (result.missingNoMeterHeader) {
+        setImportSummary({
+          fileName: file.name,
+          added: 0,
+          updated: 0,
+          failed: result.failed,
+          missingNoMeterHeader: true,
+          totalDataRows: result.totalDataRows,
+        });
+        setStatusBanner({
+          type: 'error',
+          text: 'Kolom "Nomor Pelanggan" tidak ditemukan di file Excel. Pastikan baris judul memiliki kolom tersebut.',
+        });
+        return;
+      }
+
+      // First-time import when workspace has no workbook yet
+      if (!workbook) {
+        if (result.rows.length === 0) {
+          setImportSummary({
+            fileName: file.name,
+            added: 0,
+            updated: 0,
+            failed: result.failed,
+            missingNoMeterHeader: false,
+            totalDataRows: result.totalDataRows,
+          });
+          setStatusBanner({
+            type: 'error',
+            text: `Tidak ada data valid yang dapat diimpor dari "${file.name}" (${result.failed.length} baris gagal).`,
+          });
+          return;
+        }
+        const cleanName =
+          file.name.replace(/\.(xlsx|xls|csv)$/i, '') || 'Buku Meteran Air';
+        const resolvedTitle = tenant?.name ? `${tenant.name} - Buku Meteran` : cleanName;
+        const detectedPeriode = result.rows.find((r) => r.periode)?.periode || defaultPeriode;
+        onImportRows(resolvedTitle, detectedPeriode, result.rows);
+        setImportSummary({
+          fileName: file.name,
+          added: result.rows.length,
+          updated: 0,
+          failed: result.failed,
+          missingNoMeterHeader: false,
+          totalDataRows: result.totalDataRows,
+        });
+        setStatusBanner({
+          type: result.failed.length > 0 ? 'info' : 'success',
+          text: `Import "${file.name}" selesai: ${result.rows.length} baru, 0 diperbarui, ${result.failed.length} gagal.`,
+        });
+        return;
+      }
+
+      // Merge / upsert into existing workbook without touching non-matching customer rows
+      const existingRows = workbook.sheetsByName[workbook.activePeriode] || [];
+      const mergedRows = [...existingRows];
+      const indexByKey = new Map<string, number>();
+      mergedRows.forEach((r, idx) => {
+        const key = normalizeCustomerCodeKey(r.noMeter);
+        if (key && !indexByKey.has(key)) {
+          indexByKey.set(key, idx);
+        }
+      });
+
+      let nextNo = mergedRows.length > 0 ? Math.max(...mergedRows.map((r) => r.no)) + 1 : 1;
+      let nextSheetRow =
+        mergedRows.length > 0 ? Math.max(...mergedRows.map((r) => r.sheetRowNumber)) + 1 : 2;
+      let added = 0;
+      let updated = 0;
+      const pc = result.presentColumns;
+
+      for (const imp of result.rows) {
+        const key = normalizeCustomerCodeKey(imp.noMeter);
+        const existingIdx = indexByKey.get(key);
+        if (existingIdx !== undefined) {
+          const prev = mergedRows[existingIdx];
+          mergedRows[existingIdx] = {
+            ...prev,
+            // Preserve exact text representation of customer code from Excel
+            noMeter: imp.noMeter,
+            no: pc.no && imp.no > 0 ? imp.no : prev.no,
+            nama: pc.nama ? imp.nama : prev.nama,
+            alamat: pc.alamat ? imp.alamat : prev.alamat,
+            noWa: pc.noWa ? imp.noWa : prev.noWa,
+            meterAwal: pc.meterAwal ? imp.meterAwal : prev.meterAwal,
+            meterAkhir: pc.meterAkhir ? imp.meterAkhir : prev.meterAkhir,
+            harga: pc.harga ? imp.harga : prev.harga,
+            telatBulan: pc.telatBulan ? imp.telatBulan : prev.telatBulan,
+            status: pc.status ? imp.status : prev.status,
+            periode: pc.periode && imp.periode ? imp.periode : prev.periode,
+          };
+          updated++;
+        } else {
+          mergedRows.push({
+            ...imp,
+            sheetRowNumber: nextSheetRow++,
+            no: pc.no && imp.no > 0 ? imp.no : nextNo,
+            periode: pc.periode && imp.periode ? imp.periode : workbook.activePeriode,
+          });
+          nextNo++;
+          indexByKey.set(key, mergedRows.length - 1);
+          added++;
+        }
+      }
+
+      if (added > 0 || updated > 0) {
+        onUpdateWorkbook((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            sheetsByName: {
+              ...prev.sheetsByName,
+              [prev.activePeriode]: mergedRows,
+            },
+          };
+        });
+      }
+
+      setImportSummary({
+        fileName: file.name,
+        added,
+        updated,
+        failed: result.failed,
+        missingNoMeterHeader: false,
+        totalDataRows: result.totalDataRows,
+      });
       setStatusBanner({
-        type: 'success',
-        text: `Berhasil memuat ${parsed.length} pelanggan dari file "${file.name}".`,
+        type: result.failed.length > 0 ? 'info' : 'success',
+        text: `Import "${file.name}" selesai: ${added} baru, ${updated} diperbarui, ${result.failed.length} gagal.`,
       });
     } catch {
       setStatusBanner({
@@ -1410,6 +1612,58 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
           <div className="space-y-3.5">
             <div>
               <label
+                htmlFor="new-cust-nometer"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Nomor Pelanggan <span className="text-red-600">*</span>
+              </label>
+              <input
+                id="new-cust-nometer"
+                type="text"
+                value={newCustNoMeter}
+                onChange={(e) => {
+                  setNewCustNoMeter(e.target.value);
+                  if (addCustomerError) setAddCustomerError(null);
+                }}
+                placeholder="Contoh: A.001"
+                required
+                autoFocus
+                className="font-mono-num mt-1 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm font-bold text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+              />
+              {(() => {
+                const trimmedCode = newCustNoMeter.trim();
+                const detected = getDusunFromCustomerCode(trimmedCode);
+                const dup = trimmedCode
+                  ? rows.find(
+                      (r) =>
+                        normalizeCustomerCodeKey(r.noMeter) ===
+                        normalizeCustomerCodeKey(trimmedCode)
+                    )
+                  : undefined;
+                if (dup) {
+                  return (
+                    <p className="mt-1 text-[11px] font-semibold text-red-700">
+                      Sudah dipakai oleh: {dup.nama || 'pelanggan lain'}
+                    </p>
+                  );
+                }
+                if (detected) {
+                  return (
+                    <p className="mt-1 text-[11px] font-semibold text-blue-700">
+                      Dusun otomatis: {detected.name} (Kode {detected.code})
+                    </p>
+                  );
+                }
+                return (
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    A = Plesungan Raya · B = Bonorejo · C = Plesungan · D = Malangrejo
+                  </p>
+                );
+              })()}
+            </div>
+
+            <div>
+              <label
                 htmlFor="new-cust-nama"
                 className="block text-xs font-semibold text-slate-700"
               >
@@ -1422,7 +1676,6 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                 onChange={(e) => setNewCustNama(e.target.value)}
                 placeholder="Contoh: Budi Santoso"
                 required
-                autoFocus
                 className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
               />
             </div>
@@ -1770,6 +2023,80 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
           </div>
         )}
 
+        {importSummary && (
+          <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  Ringkasan Import Excel · {importSummary.fileName}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {importSummary.missingNoMeterHeader
+                    ? 'Kolom "Nomor Pelanggan" tidak ditemukan di baris judul file.'
+                    : `Total baris terbaca: ${importSummary.totalDataRows}`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setImportSummary(null)}
+                className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+              >
+                Tutup Ringkasan
+              </button>
+            </div>
+            <div className="mt-3 grid grid-cols-3 gap-2">
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-center">
+                <p className="text-[11px] font-medium text-emerald-800">Data Baru</p>
+                <p className="font-mono-num text-lg font-extrabold text-emerald-900">
+                  {importSummary.added}
+                </p>
+              </div>
+              <div className="rounded-lg border border-blue-200 bg-blue-50 p-2.5 text-center">
+                <p className="text-[11px] font-medium text-blue-800">Diperbarui</p>
+                <p className="font-mono-num text-lg font-extrabold text-blue-900">
+                  {importSummary.updated}
+                </p>
+              </div>
+              <div className={`rounded-lg border p-2.5 text-center ${importSummary.failed.length > 0 ? 'border-red-200 bg-red-50' : 'border-slate-200 bg-slate-50'}`}>
+                <p className={`text-[11px] font-medium ${importSummary.failed.length > 0 ? 'text-red-800' : 'text-slate-600'}`}>
+                  Gagal / Dilewati
+                </p>
+                <p className={`font-mono-num text-lg font-extrabold ${importSummary.failed.length > 0 ? 'text-red-900' : 'text-slate-800'}`}>
+                  {importSummary.failed.length}
+                </p>
+              </div>
+            </div>
+            {importSummary.failed.length > 0 && (
+              <div className="mt-3 max-h-52 overflow-y-auto rounded-lg border border-red-200">
+                <table className="w-full border-collapse text-xs">
+                  <thead className="sticky top-0 bg-red-50 text-red-900">
+                    <tr>
+                      <th className="px-2.5 py-1.5 text-left font-semibold whitespace-nowrap">Baris Excel</th>
+                      <th className="px-2.5 py-1.5 text-left font-semibold whitespace-nowrap">No. Pelanggan</th>
+                      <th className="px-2.5 py-1.5 text-left font-semibold">Nama</th>
+                      <th className="px-2.5 py-1.5 text-left font-semibold">Alasan Gagal</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-red-100 bg-white">
+                    {importSummary.failed.map((f, idx) => (
+                      <tr key={`${f.excelRowNumber}-${idx}`}>
+                        <td className="px-2.5 py-1.5 font-mono-num font-semibold text-red-800 whitespace-nowrap">
+                          Baris {f.excelRowNumber}
+                        </td>
+                        <td className="px-2.5 py-1.5 font-mono-num text-slate-700 whitespace-nowrap">
+                          {f.noMeter || '(kosong)'}
+                        </td>
+                        <td className="px-2.5 py-1.5 text-slate-700">{f.nama || '-'}</td>
+                        <td className="px-2.5 py-1.5 text-red-800">{f.reason}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Clean 4-Button Start Screen */}
         <div className="mt-6 ft-card p-5 sm:p-8">
           <div>
@@ -1796,7 +2123,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                   1. Download Template
                 </p>
                 <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
-                  Format Excel: Nama pelanggan, nomor WA, alamat, dan stand meter terakhir.
+                  Format Excel: Nomor Pelanggan (mis. A.001), nama, nomor WA, alamat, dan stand meter terakhir.
                 </p>
               </div>
             </button>
@@ -2211,6 +2538,81 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
         </div>
       </div>
 
+      {/* Ringkasan Import Excel (New / Updated / Failed Report) */}
+      {importSummary && (
+        <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Ringkasan Import Excel · {importSummary.fileName}
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {importSummary.missingNoMeterHeader
+                  ? 'Kolom "Nomor Pelanggan" tidak ditemukan di baris judul file.'
+                  : `Total baris terbaca: ${importSummary.totalDataRows} · Data pelanggan lama yang nomornya tidak cocok tetap aman dan tidak berubah.`}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setImportSummary(null)}
+              className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+            >
+              Tutup Ringkasan
+            </button>
+          </div>
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-center">
+              <p className="text-[11px] font-medium text-emerald-800">Data Baru</p>
+              <p className="font-mono-num text-lg font-extrabold text-emerald-900">
+                {importSummary.added}
+              </p>
+            </div>
+            <div className="rounded-lg border border-blue-200 bg-blue-50 p-2.5 text-center">
+              <p className="text-[11px] font-medium text-blue-800">Diperbarui</p>
+              <p className="font-mono-num text-lg font-extrabold text-blue-900">
+                {importSummary.updated}
+              </p>
+            </div>
+            <div className={`rounded-lg border p-2.5 text-center ${importSummary.failed.length > 0 ? 'border-red-200 bg-red-50' : 'border-slate-200 bg-slate-50'}`}>
+              <p className={`text-[11px] font-medium ${importSummary.failed.length > 0 ? 'text-red-800' : 'text-slate-600'}`}>
+                Gagal / Dilewati
+              </p>
+              <p className={`font-mono-num text-lg font-extrabold ${importSummary.failed.length > 0 ? 'text-red-900' : 'text-slate-800'}`}>
+                {importSummary.failed.length}
+              </p>
+            </div>
+          </div>
+          {importSummary.failed.length > 0 && (
+            <div className="mt-3 max-h-52 overflow-y-auto rounded-lg border border-red-200">
+              <table className="w-full border-collapse text-xs">
+                <thead className="sticky top-0 bg-red-50 text-red-900">
+                  <tr>
+                    <th className="px-2.5 py-1.5 text-left font-semibold whitespace-nowrap">Baris Excel</th>
+                    <th className="px-2.5 py-1.5 text-left font-semibold whitespace-nowrap">No. Pelanggan</th>
+                    <th className="px-2.5 py-1.5 text-left font-semibold">Nama</th>
+                    <th className="px-2.5 py-1.5 text-left font-semibold">Alasan Gagal</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-red-100 bg-white">
+                  {importSummary.failed.map((f, idx) => (
+                    <tr key={`${f.excelRowNumber}-${idx}`}>
+                      <td className="px-2.5 py-1.5 font-mono-num font-semibold text-red-800 whitespace-nowrap">
+                        Baris {f.excelRowNumber}
+                      </td>
+                      <td className="px-2.5 py-1.5 font-mono-num text-slate-700 whitespace-nowrap">
+                        {f.noMeter || '(kosong)'}
+                      </td>
+                      <td className="px-2.5 py-1.5 text-slate-700">{f.nama || '-'}</td>
+                      <td className="px-2.5 py-1.5 text-red-800">{f.reason}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Status Notification */}
       {statusBanner && (
         <div
@@ -2301,7 +2703,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       <div className="mt-4 ft-card p-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           {/* Search + Filters */}
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
             <div className="relative w-full sm:w-64">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
@@ -2311,10 +2713,28 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                   setSearchQuery(e.target.value);
                   setCurrentPage(1);
                 }}
-                placeholder="Cari Nama, No ID, No WA..."
+                placeholder="Cari Nama, No Pelanggan (A.001), Dusun..."
                 className="w-full rounded-lg border border-slate-300 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
               />
             </div>
+
+            <select
+              value={dusunFilter}
+              onChange={(e) => {
+                setDusunFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+              aria-label="Filter berdasarkan dusun"
+              className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 focus:border-blue-600 focus:outline-none"
+            >
+              <option value="all">Semua Dusun</option>
+              {DUSUN_FILTER_OPTIONS.map((d) => (
+                <option key={d.code} value={d.code}>
+                  {d.label}
+                </option>
+              ))}
+              {hasOtherDusunRows && <option value="other">Kode Lainnya</option>}
+            </select>
 
             <div className="flex w-full flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1 sm:w-auto">
               {(
@@ -2722,6 +3142,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                 onClick={() => {
                   setSearchQuery('');
                   setFilterMode('all');
+                  setDusunFilter('all');
                 }}
                 className="mt-3 text-xs font-semibold text-blue-700 hover:underline"
               >
@@ -2730,11 +3151,14 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
             </div>
           ) : tableViewMode === 'simple' ? (
             <div className="space-y-3 p-3 sm:p-4">
-              {visibleRows.map((row) => (
+              {visibleRows.map((row) => {
+                const dusunInfo = getDusunFromCustomerCode(row.noMeter);
+                const isDupCode = duplicateNoMeterKeys.has(normalizeCustomerCodeKey(row.noMeter));
+                return (
                 <article
                   key={row.sheetRowNumber}
                   className={`rounded-xl border p-4 transition-colors ${
-                    row.hasError
+                    row.hasError || isDupCode
                       ? 'border-red-200 bg-red-50/50'
                       : 'border-slate-200 bg-white hover:border-blue-300'
                   }`}
@@ -2746,6 +3170,16 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                         <span className="font-mono-num text-xs font-bold text-blue-700">
                           {row.noMeter}
                         </span>
+                        {dusunInfo && (
+                          <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[11px] font-semibold text-blue-800 border border-blue-200">
+                            {dusunInfo.name}
+                          </span>
+                        )}
+                        {isDupCode && (
+                          <span className="rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-bold text-red-800">
+                            Nomor Duplikat
+                          </span>
+                        )}
                         <span aria-hidden="true" className="text-slate-300">
                           ·
                         </span>
@@ -2867,7 +3301,8 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                     </button>
                   </div>
                 </article>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <table className="w-full border-collapse text-left text-xs">
@@ -2880,7 +3315,10 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                     No
                   </th>
                   <th className="w-28 border border-blue-600 px-2.5 py-2.5 font-semibold whitespace-nowrap">
-                    No Meter
+                    Nomor Pelanggan
+                  </th>
+                  <th className="w-36 border border-blue-600 px-2.5 py-2.5 font-semibold whitespace-nowrap">
+                    Dusun
                   </th>
                   <th className="min-w-[180px] border border-blue-600 px-2.5 py-2.5 font-semibold whitespace-nowrap">
                     Nama Pelanggan
@@ -2936,6 +3374,10 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                     : rIdx % 2 === 0
                     ? 'bg-white'
                     : 'bg-slate-50/50';
+                  const rowDusun = getDusunFromCustomerCode(row.noMeter);
+                  const isDupCode =
+                    !row.noMeter.trim() ||
+                    duplicateNoMeterKeys.has(normalizeCustomerCodeKey(row.noMeter));
 
                   return (
                     <tr key={row.sheetRowNumber} className={`${rowBg} hover:bg-blue-50/40`}>
@@ -2957,18 +3399,33 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                         />
                       </td>
 
-                      <td className="border border-slate-300 p-0">
+                      <td className={`border p-0 ${isDupCode ? 'border-red-400 bg-red-50' : 'border-slate-300'}`}>
                         <input
                           type="text"
                           value={row.noMeter}
+                          title={
+                            !row.noMeter.trim()
+                              ? 'Nomor pelanggan tidak boleh kosong'
+                              : isDupCode
+                              ? 'Nomor pelanggan duplikat! Harus unik.'
+                              : rowDusun
+                              ? `Dusun ${rowDusun.name}`
+                              : undefined
+                          }
                           data-grid-row={rIdx}
                           data-grid-col={1}
                           onKeyDown={(e) => handleCellKeyDown(e, rIdx, 1)}
                           onChange={(e) =>
                             updateCell(row.sheetRowNumber, 'noMeter', e.target.value)
                           }
-                          className="font-mono-num h-9 w-full bg-transparent px-2.5 font-semibold text-blue-900 focus:bg-white focus:outline-2 focus:-outline-offset-2 focus:outline-blue-600"
+                          className={`font-mono-num h-9 w-full bg-transparent px-2.5 font-semibold focus:bg-white focus:outline-2 focus:-outline-offset-2 focus:outline-blue-600 ${
+                            isDupCode ? 'text-red-800' : 'text-blue-900'
+                          }`}
                         />
+                      </td>
+
+                      <td className="border border-slate-300 bg-slate-50/70 px-2.5 py-1 text-xs font-medium text-slate-700 whitespace-nowrap">
+                        {rowDusun ? rowDusun.name : <span className="text-slate-400">-</span>}
                       </td>
 
                       <td className="border border-slate-300 p-0">
@@ -3404,12 +3861,19 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                     Edit Pelanggan &amp; Meteran
                   </h2>
                   <p className="text-xs text-slate-500">
-                    {editingDraft.noMeter} · {editingDraft.periode}
+                    {editingDraft.noMeter}
+                    {getDusunFromCustomerCode(editingDraft.noMeter)?.name
+                      ? ` · ${getDusunFromCustomerCode(editingDraft.noMeter)?.name}`
+                      : ''}{' '}
+                    · {editingDraft.periode}
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setEditingDraft(null)}
+                  onClick={() => {
+                    setEditingDraft(null);
+                    setEditDraftError(null);
+                  }}
                   aria-label="Tutup"
                   className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                 >
@@ -3420,35 +3884,72 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
+                  const trimmedCode = editingDraft.noMeter.trim();
+                  if (!trimmedCode) {
+                    setEditDraftError('Nomor Pelanggan wajib diisi (contoh: A.001).');
+                    return;
+                  }
+                  const dup = rows.find(
+                    (r) =>
+                      r.sheetRowNumber !== editingDraft.sheetRowNumber &&
+                      normalizeCustomerCodeKey(r.noMeter) ===
+                        normalizeCustomerCodeKey(trimmedCode)
+                  );
+                  if (dup) {
+                    setEditDraftError(
+                      `Nomor pelanggan "${trimmedCode}" sudah dipakai oleh ${dup.nama || 'pelanggan lain'}.`
+                    );
+                    return;
+                  }
+                  const nextDraft = { ...editingDraft, noMeter: trimmedCode };
                   updateWorkbookRows((prevRows) =>
                     prevRows.map((r) =>
-                      r.sheetRowNumber === editingDraft.sheetRowNumber
-                        ? editingDraft
+                      r.sheetRowNumber === nextDraft.sheetRowNumber
+                        ? nextDraft
                         : r
                     )
                   );
                   setStatusBanner({
                     type: 'success',
-                    text: `Data ${editingDraft.nama || editingDraft.noMeter} berhasil diperbarui.`,
+                    text: `Data ${nextDraft.nama || nextDraft.noMeter} berhasil diperbarui.`,
                   });
+                  setEditDraftError(null);
                   setEditingDraft(null);
                 }}
                 className="flex min-h-0 flex-1 flex-col"
               >
                 <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-3.5 sm:px-6 sm:py-4">
+                  {editDraftError && (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-900"
+                    >
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
+                      <span>{editDraftError}</span>
+                    </div>
+                  )}
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
                       <label className="block text-xs font-semibold text-slate-700">
-                        Nomor ID
+                        Nomor Pelanggan
                       </label>
                       <input
                         type="text"
                         value={editingDraft.noMeter}
-                        onChange={(e) =>
-                          setEditingDraft({ ...editingDraft, noMeter: e.target.value })
-                        }
-                        className="font-mono-num mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                        onChange={(e) => {
+                          setEditingDraft({ ...editingDraft, noMeter: e.target.value });
+                          if (editDraftError) setEditDraftError(null);
+                        }}
+                        className="font-mono-num mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-900 focus:border-blue-600 focus:outline-none"
                       />
+                      {(() => {
+                        const d = getDusunFromCustomerCode(editingDraft.noMeter);
+                        return d ? (
+                          <p className="mt-1 text-[11px] font-semibold text-blue-700">
+                            Dusun: {d.name} (Kode {d.code})
+                          </p>
+                        ) : null;
+                      })()}
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-700">

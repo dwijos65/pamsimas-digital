@@ -91,19 +91,46 @@ export function saveSnapshotToStore(snapshot: PublicSnapshot | null): void {
   }
 }
 
+function isCustomerCodeQueryServer(query: string): boolean {
+  const trimmed = query.trim();
+  if (!trimmed) return false;
+  return (
+    /^\d+$/.test(trimmed) ||
+    /^ttm/i.test(trimmed) ||
+    /^[a-z]\.?$/i.test(trimmed) ||
+    /^[a-z]+[.\-_]\d*$/i.test(trimmed) ||
+    /^[a-d]\d+$/i.test(trimmed)
+  );
+}
+
 export function matchMeterNumberServer(candidate: string, query: string): boolean {
   const normCandidate = candidate.trim().toUpperCase();
   const normQuery = query.trim().toUpperCase();
   if (!normQuery) return false;
   if (normCandidate === normQuery) return true;
 
-  const compactCand = normCandidate.replace(/[\s-]/g, '');
-  const compactQuery = normQuery.replace(/[\s-]/g, '');
-  if (compactCand === compactQuery) return true;
+  const compactCand = normCandidate.replace(/[\s.\-_]/g, '');
+  const compactQuery = normQuery.replace(/[\s.\-_]/g, '');
+  if (compactCand && compactCand === compactQuery) return true;
+
+  if (/^[A-Z]+\.$/.test(normQuery) && normCandidate.startsWith(normQuery)) {
+    return true;
+  }
+
+  if (/^[A-Z]+[.\-_]\d+$/.test(normQuery) || /^[A-D]\d+$/.test(normQuery)) {
+    if (normCandidate.startsWith(normQuery) || compactCand.startsWith(compactQuery)) {
+      return true;
+    }
+    const qParts = normQuery.match(/^([A-Z]+)[.\-_]?(\d+)$/);
+    const cParts = normCandidate.match(/^([A-Z]+)[.\-_]?0*(\d+)$/);
+    if (qParts && cParts && qParts[1] === cParts[1] && parseInt(qParts[2], 10) === parseInt(cParts[2], 10)) {
+      return true;
+    }
+  }
 
   if (/^\d+$/.test(normQuery)) {
     const queryNum = parseInt(normQuery, 10);
-    const tailMatch = normCandidate.match(/^(?:TTM[-_\s]*)?0*(\d+)$/);
+    const tailMatch = normCandidate.match(/^(?:(?:TTM|[A-Z]+)[.\-_\s]*)?0*(\d+)$/);
     if (tailMatch && parseInt(tailMatch[1], 10) === queryNum) {
       return true;
     }
@@ -132,7 +159,7 @@ export function searchPublicBillsServer(
     }
 
     const meterMatches = records.filter((r) => matchMeterNumberServer(r.noMeter, trimmed));
-    if (meterMatches.length > 0 && (mode === 'meter' || /^\d+$/.test(trimmed) || /^ttm/i.test(trimmed))) {
+    if (meterMatches.length > 0 && (mode === 'meter' || isCustomerCodeQueryServer(trimmed))) {
       return meterMatches;
     }
 
@@ -203,14 +230,46 @@ export async function fetchPublicGoogleSheetGviz(
     return idx >= 0 ? idx : fb;
   };
 
-  let noMeterCol = labels.findIndex(
-    (h) => h.includes('no meter') || h.includes('no. meter') || h.includes('nomor meter') || h.includes('nometer')
-  );
+  const codeKeywords = [
+    'nomor pelanggan',
+    'no. pelanggan',
+    'no pelanggan',
+    'id pelanggan',
+    'no meter',
+    'no. meter',
+    'nomor meter',
+    'nometer',
+    'nomor id',
+    'no id',
+  ];
+  let noMeterCol = -1;
+  for (const kw of codeKeywords) {
+    const exactIdx = labels.findIndex((h) => h === kw);
+    if (exactIdx >= 0) {
+      noMeterCol = exactIdx;
+      break;
+    }
+  }
+  if (noMeterCol < 0) {
+    for (const kw of codeKeywords) {
+      const partialIdx = labels.findIndex((h) => h.includes(kw));
+      if (partialIdx >= 0) {
+        noMeterCol = partialIdx;
+        break;
+      }
+    }
+  }
   if (noMeterCol < 0) noMeterCol = 1;
   let noCol = labels.findIndex((h, idx) => idx !== noMeterCol && (h === 'no' || h === 'no.' || h === 'nomor'));
   if (noCol < 0) noCol = 0;
 
-  const namaCol = findCol(['nama', 'pelanggan'], 2);
+  let namaCol = labels.findIndex(
+    (h, idx) => idx !== noMeterCol && (h.includes('nama') || h.includes('warga'))
+  );
+  if (namaCol < 0) {
+    namaCol = labels.findIndex((h, idx) => idx !== noMeterCol && h.includes('pelanggan'));
+  }
+  if (namaCol < 0) namaCol = 2;
   const alamatCol = findCol(['alamat', 'rt', 'rw'], 3);
   const awalCol = findCol(['meter awal', 'awal'], 4);
   const akhirCol = findCol(['meter akhir', 'akhir'], 5);

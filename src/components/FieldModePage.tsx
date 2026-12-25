@@ -21,8 +21,10 @@ import {
   calculateTieredBill,
   calculateTieredFine,
   DEFAULT_ADMIN_FEE_CONFIG,
+  DUSUN_FILTER_OPTIONS,
   formatNumber,
   formatRupiah,
+  getDusunFromCustomerCode,
 } from '../services/sheets';
 import type { AdminFeeConfig, FineConfig, TierTariffConfig } from '../types/meter';
 import { PaymentModal } from './PaymentModal';
@@ -83,6 +85,7 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
   } | null>(null);
   const [showJumpPicker, setShowJumpPicker] = useState(false);
   const [jumpSearch, setJumpSearch] = useState('');
+  const [dusunFilter, setDusunFilter] = useState<string>('all');
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [showWaModal, setShowWaModal] = useState(false);
@@ -202,16 +205,28 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
     return currentRow;
   }, [currentRow, previewStats, parsedInput]);
 
+  const hasOtherDusunRows = useMemo(
+    () => rows.some((r) => !getDusunFromCustomerCode(r.noMeter)),
+    [rows]
+  );
+
   const jumpFilteredRows = useMemo(() => {
     const q = jumpSearch.trim().toLowerCase();
+    const compactQ = q.replace(/[\s.\-_]/g, '');
     if (!q) return rows.slice(0, 40);
     return rows
-      .filter(
-        (r) =>
-          r.noMeter.toLowerCase().includes(q) ||
+      .filter((r) => {
+        const lowerNo = r.noMeter.toLowerCase();
+        const compactNo = lowerNo.replace(/[\s.\-_]/g, '');
+        const dusunName = (getDusunFromCustomerCode(r.noMeter)?.name || '').toLowerCase();
+        return (
+          lowerNo.includes(q) ||
+          (compactQ !== '' && compactNo.includes(compactQ)) ||
+          dusunName.includes(q) ||
           r.nama.toLowerCase().includes(q) ||
           r.alamat.toLowerCase().includes(q)
-      )
+        );
+      })
       .slice(0, 40);
   }, [rows, jumpSearch]);
 
@@ -297,15 +312,27 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
 
   const listFilteredRows = useMemo(() => {
     const q = listSearch.trim().toLowerCase();
+    const compactQ = q.replace(/[\s.\-_]/g, '');
     return displayList.filter((r) => {
+      const dusunInfo = getDusunFromCustomerCode(r.noMeter);
+      if (dusunFilter === 'other') {
+        if (dusunInfo) return false;
+      } else if (dusunFilter !== 'all') {
+        if (dusunInfo?.code !== dusunFilter) return false;
+      }
       if (!q) return true;
+      const lowerNo = r.noMeter.toLowerCase();
+      const compactNo = lowerNo.replace(/[\s.\-_]/g, '');
+      const dusunName = (dusunInfo?.name || '').toLowerCase();
       return (
+        lowerNo.includes(q) ||
+        (compactQ !== '' && compactNo.includes(compactQ)) ||
+        dusunName.includes(q) ||
         r.nama.toLowerCase().includes(q) ||
-        r.noMeter.toLowerCase().includes(q) ||
         r.alamat.toLowerCase().includes(q)
       );
     });
-  }, [displayList, listSearch]);
+  }, [displayList, listSearch, dusunFilter]);
 
   if (viewStage === 'list') {
     const visibleCards = listSearch.trim()
@@ -353,8 +380,8 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
             type="text"
             value={listSearch}
             onChange={(e) => setListSearch(e.target.value)}
-            placeholder="Cari nama pelanggan..."
-            aria-label="Cari nama pelanggan"
+            placeholder="Cari nama, no pelanggan (A.001), dusun..."
+            aria-label="Cari nama atau nomor pelanggan"
             className="h-11 w-full rounded-xl border border-slate-200/90 bg-white pl-11 pr-10 text-sm text-slate-900 placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 focus:outline-none"
           />
           {listSearch && (
@@ -369,8 +396,8 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
           )}
         </div>
 
-        {/* Filter Chips */}
-        <div className="mt-3 flex items-center justify-between gap-2">
+        {/* Filter Chips & Dusun Selector */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex rounded-xl bg-slate-200/70 p-1 text-xs font-semibold">
             <button
               type="button"
@@ -396,7 +423,20 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
             </button>
           </div>
 
-          <span className="truncate text-xs text-slate-500">{activePeriode}</span>
+          <select
+            value={dusunFilter}
+            onChange={(e) => setDusunFilter(e.target.value)}
+            aria-label="Filter dusun"
+            className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="all">Semua Dusun</option>
+            {DUSUN_FILTER_OPTIONS.map((d) => (
+              <option key={d.code} value={d.code}>
+                {d.label}
+              </option>
+            ))}
+            {hasOtherDusunRows && <option value="other">Kode Lainnya</option>}
+          </select>
         </div>
 
         {/* Customer Cards List */}
@@ -412,12 +452,13 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
                 ? `Seluruh ${rows.length} pelanggan untuk periode ${activePeriode} sudah terisi.`
                 : 'Coba ketik kata kunci lain atau pilih tab Semua.'}
             </p>
-            {(listSearch || filterMode === 'unrecorded') && (
+            {(listSearch || filterMode === 'unrecorded' || dusunFilter !== 'all') && (
               <button
                 type="button"
                 onClick={() => {
                   setListSearch('');
                   setFilterMode('all');
+                  setDusunFilter('all');
                 }}
                 className="mt-4 inline-flex items-center justify-center rounded-xl bg-blue-700 px-4 py-2 text-xs font-bold text-white hover:bg-blue-800"
               >
@@ -427,7 +468,9 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
           </div>
         ) : (
           <div className="mt-3 space-y-2.5">
-            {visibleCards.map((row) => (
+            {visibleCards.map((row) => {
+              const dusunInfo = getDusunFromCustomerCode(row.noMeter);
+              return (
               <button
                 key={row.sheetRowNumber}
                 type="button"
@@ -443,11 +486,21 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
                 className="ft-card ft-btn-press flex w-full items-center justify-between gap-3 p-4 text-left hover:border-blue-300 hover:bg-blue-50/20"
               >
                 <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                    <span className="font-mono-num text-xs font-bold text-blue-700">
+                      {row.noMeter}
+                    </span>
+                    {dusunInfo && (
+                      <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-800 border border-blue-200">
+                        {dusunInfo.name}
+                      </span>
+                    )}
+                  </div>
                   <p className="truncate text-base font-extrabold uppercase tracking-tight text-slate-900">
                     {row.nama || row.noMeter}
                   </p>
                   <p className="mt-0.5 truncate text-xs text-slate-500">
-                    {row.alamat || row.noMeter}
+                    {row.alamat || 'Alamat belum diisi'}
                   </p>
                   <div className="mt-2.5">
                     {row.isRecorded ? (
@@ -474,7 +527,8 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
                   <ChevronRight className="h-5 w-5 text-slate-400 shrink-0" />
                 </div>
               </button>
-            ))}
+              );
+            })}
 
             {!listSearch.trim() && listFilteredRows.length > visibleCards.length && (
               <button
@@ -615,13 +669,15 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
                 type="text"
                 value={jumpSearch}
                 onChange={(e) => setJumpSearch(e.target.value)}
-                placeholder="Ketik nama atau nomor meter..."
+                placeholder="Ketik nama, no pelanggan (A.001), dusun..."
                 autoFocus
                 className="w-full rounded-xl border border-slate-300 bg-slate-50 py-2.5 pl-9 pr-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
               />
             </div>
             <div className="mt-2 max-h-56 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200">
-              {jumpFilteredRows.map((item) => (
+              {jumpFilteredRows.map((item) => {
+                const itemDusun = getDusunFromCustomerCode(item.noMeter);
+                return (
                 <button
                   key={item.sheetRowNumber}
                   type="button"
@@ -641,7 +697,8 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
                       {item.nama || '(Belum ada nama)'}
                     </p>
                     <p className="truncate text-[11px] text-slate-500">
-                      {item.noMeter} · {item.alamat || '-'}
+                      {item.noMeter}
+                      {itemDusun ? ` · ${itemDusun.name}` : ''} · {item.alamat || '-'}
                     </p>
                   </div>
                   <span
@@ -652,7 +709,8 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
                     {item.isRecorded ? `${item.meterAkhir} m³` : 'Belum'}
                   </span>
                 </button>
-              ))}
+                );
+              })}
               {jumpFilteredRows.length === 0 && (
                 <p className="p-3 text-center text-xs text-slate-500">
                   Tidak ada pelanggan yang cocok.
@@ -711,10 +769,15 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
           >
             {/* Customer Index, Meter Number & Payment Status */}
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono-num text-sm font-extrabold text-blue-700">
                   {currentRow.noMeter}
                 </span>
+                {getDusunFromCustomerCode(currentRow.noMeter)?.name && (
+                  <span className="rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-blue-800">
+                    {getDusunFromCustomerCode(currentRow.noMeter)?.name}
+                  </span>
+                )}
                 <span
                   className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
                     currentRow.status === 'Lunas'
