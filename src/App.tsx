@@ -9,6 +9,7 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
+  X,
 } from 'lucide-react';
 import { AdminSpreadsheetPage } from './components/AdminSpreadsheetPage';
 import { BendaharaPage } from './components/BendaharaPage';
@@ -227,6 +228,13 @@ export default function App() {
     'idle' | 'saving' | 'saved' | 'error'
   >('idle');
   const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
+  const [fieldSearchOpen, setFieldSearchOpen] = useState(false);
+
+  useEffect(() => {
+    if (activeTab !== 'field') {
+      setFieldSearchOpen(false);
+    }
+  }, [activeTab]);
 
   // Role & Authentication State (guest | customer | admin) + staff sub-role
   const [userRole, setUserRole] = useState<UserRole>('guest');
@@ -1174,27 +1182,55 @@ export default function App() {
       {/* Clean Top Bar */}
       <header className="no-print ft-header sticky top-0 z-40">
         <div className="mx-auto flex max-w-[1440px] flex-col gap-2 px-3 py-2.5 sm:px-6 sm:py-3">
-          <a
-            href="#cek-tagihan"
-            onClick={(e) => {
-              e.preventDefault();
-              if (userRole === 'admin' && staffRole === 'treasurer') {
-                setActiveTab('treasurer');
-              } else {
-                setActiveTab('customer');
-              }
-            }}
-            className="flex w-fit items-center gap-2 sm:gap-2.5 text-sm sm:text-base font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
-          >
-            <img
-              src="/assets/aistudio/IMG-20261217-WA6330_687e64de.jpg"
-              alt="Ikon PAMSIMAS Digital"
-              className="h-7 w-7 sm:h-8 sm:w-8 shrink-0 rounded-xl object-cover object-top ring-1 ring-slate-200/80"
-            />
-            <span>
-              PAMSIMAS<span className="text-blue-700"> Digital</span>
-            </span>
-          </a>
+          <div className="flex items-center justify-between gap-2">
+            <a
+              href="#cek-tagihan"
+              onClick={(e) => {
+                e.preventDefault();
+                if (userRole === 'admin' && staffRole === 'treasurer') {
+                  setActiveTab('treasurer');
+                } else {
+                  setActiveTab('customer');
+                }
+              }}
+              className="flex w-fit items-center gap-2 sm:gap-2.5 text-sm sm:text-base font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            >
+              <img
+                src="/assets/aistudio/IMG-20261217-WA6330_687e64de.jpg"
+                alt="Ikon PAMSIMAS Digital"
+                className="h-7 w-7 sm:h-8 sm:w-8 shrink-0 rounded-xl object-cover object-top ring-1 ring-slate-200/80"
+              />
+              <span>
+                PAMSIMAS<span className="text-blue-700"> Digital</span>
+              </span>
+            </a>
+
+            {userRole === 'admin' && activeTab === 'field' && workbook && (
+              <button
+                type="button"
+                onClick={() => setFieldSearchOpen((prev) => !prev)}
+                aria-label={fieldSearchOpen ? 'Tutup pencarian pelanggan' : 'Cari pelanggan'}
+                className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                  fieldSearchOpen
+                    ? 'border-blue-600 bg-blue-50 text-blue-800'
+                    : 'border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                {fieldSearchOpen ? (
+                  <>
+                    <X className="h-3.5 w-3.5 shrink-0" />
+                    <span>Tutup</span>
+                  </>
+                ) : (
+                  <>
+                    <Search className="h-3.5 w-3.5 shrink-0" />
+                    <span className="min-[390px]:hidden">Cari</span>
+                    <span className="hidden min-[390px]:inline">Cari Pelanggan</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
 
           {(userRole === 'admin' ||
             userRole === 'guest' ||
@@ -1447,6 +1483,8 @@ export default function App() {
                   isTreasurerSession={staffRole === 'treasurer' && !isSellerSandboxSession}
                   workbook={workbook}
                   viewMode={activeTab === 'field' ? 'field' : 'office'}
+                  fieldSearchOpen={fieldSearchOpen}
+                  onFieldSearchOpenChange={setFieldSearchOpen}
                   onSwitchToOffice={() => setActiveTab('admin')}
                   onCreateWorkbook={handleCreateWorkbook}
                   onActivateSample={handleActivateSample}

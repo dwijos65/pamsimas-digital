@@ -1014,7 +1014,11 @@ export function detectColumnMapping(headerRow: unknown[]): {
   );
   const dendaCol = findExactOrPartial(['denda']);
   const totalBayarCol = findExactOrPartial(['total bayar', 'total tagihan', 'jumlah bayar']);
-  const detectedWaCol = findExactOrPartial(['wa', 'whatsapp', 'no hp', 'telepon', 'telp', 'hp']);
+  const waHeaderRe =
+    /(?:^|[^a-z])(?:wa|hp|nowa|nohp)(?:$|[^a-z])|whatsapp|telepon|telp|handphone/;
+  const detectedWaCol = normalized.findIndex(
+    (h, idx) => idx !== noMeterCol && waHeaderRe.test(h)
+  );
 
   // Backward compatibility: older 11-col sheet
   if (telatCol < 0 && dendaCol < 0 && totalBayarCol < 0) {
@@ -2396,10 +2400,10 @@ function mapSheetMatrixToImportResult(
     alamatIdx = findPriorityIdx(['dusun'], noMeterIdx);
   }
 
+  const waHeaderRe =
+    /(?:^|[^a-z])(?:wa|hp|nowa|nohp)(?:$|[^a-z])|whatsapp|telepon|telp|handphone/;
   const waIdx = headerCols.findIndex(
-    (h, idx) =>
-      idx !== noMeterIdx &&
-      (h.includes('wa') || h.includes('hp') || h.includes('telepon') || h.includes('telp'))
+    (h, idx) => idx !== noMeterIdx && waHeaderRe.test(h)
   );
 
   const explicitAwalIdx = findPriorityIdx(['meter awal', 'stand awal', 'awal'], noMeterIdx);

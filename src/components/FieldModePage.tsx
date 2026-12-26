@@ -68,6 +68,8 @@ interface FieldModePageProps {
   onUpdatePhone?: (sheetRowNumber: number, phone: string) => void;
   onSelectSandboxPeriode?: (periode: string) => void;
   onSwitchToOffice: () => void;
+  jumpPickerOpen?: boolean;
+  onJumpPickerOpenChange?: (open: boolean) => void;
 }
 
 export const FieldModePage: React.FC<FieldModePageProps> = ({
@@ -88,6 +90,8 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
   onUpdatePhone,
   onSelectSandboxPeriode,
   onSwitchToOffice,
+  jumpPickerOpen,
+  onJumpPickerOpenChange,
 }) => {
   const [viewStage, setViewStage] = useState<'list' | 'record'>('list');
   const [listSearch, setListSearch] = useState('');
@@ -104,7 +108,19 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
     type: 'success' | 'error';
     text: string;
   } | null>(null);
-  const [showJumpPicker, setShowJumpPicker] = useState(false);
+  const [internalJumpPickerOpen, setInternalJumpPickerOpen] = useState(false);
+  const showJumpPicker =
+    jumpPickerOpen !== undefined ? jumpPickerOpen : internalJumpPickerOpen;
+  const setShowJumpPicker = (
+    next: boolean | ((prev: boolean) => boolean)
+  ) => {
+    const resolved = typeof next === 'function' ? next(showJumpPicker) : next;
+    if (onJumpPickerOpenChange) {
+      onJumpPickerOpenChange(resolved);
+    } else {
+      setInternalJumpPickerOpen(resolved);
+    }
+  };
   const [jumpSearch, setJumpSearch] = useState('');
   const [dusunFilter, setDusunFilter] = useState<string>('all');
   const [showReceiptModal, setShowReceiptModal] = useState(false);
@@ -462,6 +478,87 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
     });
   }, [displayList, listSearch, dusunFilter]);
 
+  const jumpPickerModal = showJumpPicker ? (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Cari pelanggan"
+      onClick={() => setShowJumpPicker(false)}
+      className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/45 px-4 pt-20 sm:pt-24 backdrop-blur-[1px]"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xl"
+      >
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={jumpSearch}
+              onChange={(e) => setJumpSearch(e.target.value)}
+              placeholder="Ketik nama, no pelanggan (A.001), dusun..."
+              autoFocus
+              className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowJumpPicker(false)}
+            aria-label="Tutup pencarian"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="mt-2.5 max-h-[60dvh] divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200">
+          {jumpFilteredRows.map((item) => {
+            const itemDusun = getDusunFromCustomerCode(item.noMeter);
+            return (
+              <button
+                key={item.sheetRowNumber}
+                type="button"
+                onClick={() => {
+                  setFilterMode('all');
+                  setCurrentMeterNo(item.noMeter);
+                  setViewStage('record');
+                  setShowJumpPicker(false);
+                  setJumpSearch('');
+                  setFeedback(null);
+                }}
+                className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-xs hover:bg-blue-50 ${
+                  item.noMeter === currentRow?.noMeter ? 'bg-blue-50' : ''
+                }`}
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-bold text-slate-900">
+                    {item.nama || '(Belum ada nama)'}
+                  </p>
+                  <p className="truncate text-[11px] text-slate-500">
+                    {item.noMeter}
+                    {itemDusun ? ` · ${itemDusun.name}` : ''} · {item.alamat || '-'}
+                  </p>
+                </div>
+                <span
+                  className={`shrink-0 font-mono-num text-[11px] font-bold ${
+                    item.isRecorded ? 'text-emerald-700' : 'text-amber-700'
+                  }`}
+                >
+                  {item.isRecorded ? `${item.meterAkhir} m³` : 'Belum'}
+                </span>
+              </button>
+            );
+          })}
+          {jumpFilteredRows.length === 0 && (
+            <p className="p-4 text-center text-xs text-slate-500">
+              Tidak ada pelanggan yang cocok.
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   if (viewStage === 'list') {
     const visibleCards = listSearch.trim()
       ? listFilteredRows
@@ -675,6 +772,7 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
             )}
           </div>
         )}
+        {jumpPickerModal}
       </div>
     );
   }
@@ -682,53 +780,24 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
   return (
     <div className="mx-auto max-w-lg px-4 py-4 sm:py-6">
       {/* Compact Field Header & Progress */}
-      <div className="ft-card p-4">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                setViewStage('list');
-                setShowJumpPicker(false);
-                setFeedback(null);
-              }}
-              className="inline-flex h-9 items-center gap-1 rounded-xl border border-slate-300 bg-slate-50 px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Daftar</span>
-            </button>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-700">
-                <span className="truncate">Catat Meter</span>
-              </div>
-              <p className="truncate text-xs text-slate-500">
-                {workspaceTitle} · {activePeriode}
-              </p>
+      <div className="ft-card p-3.5 sm:p-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-blue-700">
+              <span className="truncate">Catat Meter</span>
             </div>
+            <p className="truncate text-xs text-slate-500">
+              {workspaceTitle} · {activePeriode}
+            </p>
           </div>
-
-          <button
-            type="button"
-            onClick={() => setShowJumpPicker((v) => !v)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-bold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
-          >
-            {showJumpPicker ? (
-              <>
-                <X className="h-3.5 w-3.5" />
-                <span>Tutup</span>
-              </>
-            ) : (
-              <>
-                <Search className="h-3.5 w-3.5" />
-                <span>Cari Pelanggan</span>
-              </>
-            )}
-          </button>
+          <span className="font-mono-num shrink-0 text-xs font-bold text-slate-500">
+            {recordedCount}/{rows.length}
+          </span>
         </div>
 
         {/* Sandbox Month Selector if in 3-month trial */}
         {isSandboxMode && sandboxData && onSelectSandboxPeriode && sandboxData.periodes.length > 1 && (
-          <div className="relative mt-3">
+          <div className="relative mt-2.5">
             <CalendarDays className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-blue-700" />
             <select
               aria-label="Pilih Bulan Catatan"
@@ -749,111 +818,17 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
           </div>
         )}
 
-        {/* Filter & Progress Bar */}
-        <div className="mt-3 flex items-center justify-between gap-2">
-          <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-xs font-semibold">
-            <button
-              type="button"
-              onClick={() => {
-                setFilterMode('all');
-                setFeedback(null);
-              }}
-              className={`rounded-md px-2.5 py-1.5 whitespace-nowrap ${
-                filterMode === 'all'
-                  ? 'bg-white text-blue-800 shadow-xs'
-                  : 'text-slate-600'
-              }`}
-            >
-              Semua ({rows.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setFilterMode('unrecorded');
-                setFeedback(null);
-              }}
-              className={`rounded-md px-2.5 py-1.5 whitespace-nowrap ${
-                filterMode === 'unrecorded'
-                  ? 'bg-white text-blue-800 shadow-xs'
-                  : 'text-slate-600'
-              }`}
-            >
-              Belum Dicatat ({unrecordedCount})
-            </button>
-          </div>
-
-          <span className="font-mono-num text-xs font-bold text-slate-600">
-            Tercatat {recordedCount}/{rows.length}
-          </span>
-        </div>
-
-        <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+        {/* Slim Progress Bar */}
+        <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
           <div
             className="h-full rounded-full bg-blue-600 transition-all duration-300"
             style={{ width: `${progressPct}%` }}
           />
         </div>
-
-        {/* Optional Jump-to-Customer Drawer */}
-        {showJumpPicker && (
-          <div className="mt-3 border-t border-slate-200 pt-3">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={jumpSearch}
-                onChange={(e) => setJumpSearch(e.target.value)}
-                placeholder="Ketik nama, no pelanggan (A.001), dusun..."
-                autoFocus
-                className="w-full rounded-xl border border-slate-300 bg-slate-50 py-2.5 pl-9 pr-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
-              />
-            </div>
-            <div className="mt-2 max-h-56 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200">
-              {jumpFilteredRows.map((item) => {
-                const itemDusun = getDusunFromCustomerCode(item.noMeter);
-                return (
-                <button
-                  key={item.sheetRowNumber}
-                  type="button"
-                  onClick={() => {
-                    setFilterMode('all');
-                    setCurrentMeterNo(item.noMeter);
-                    setShowJumpPicker(false);
-                    setJumpSearch('');
-                    setFeedback(null);
-                  }}
-                  className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-xs hover:bg-blue-50 ${
-                    item.noMeter === currentRow?.noMeter ? 'bg-blue-50' : ''
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <p className="truncate font-bold text-slate-900">
-                      {item.nama || '(Belum ada nama)'}
-                    </p>
-                    <p className="truncate text-[11px] text-slate-500">
-                      {item.noMeter}
-                      {itemDusun ? ` · ${itemDusun.name}` : ''} · {item.alamat || '-'}
-                    </p>
-                  </div>
-                  <span
-                    className={`shrink-0 font-mono-num text-[11px] font-bold ${
-                      item.isRecorded ? 'text-emerald-700' : 'text-amber-700'
-                    }`}
-                  >
-                    {item.isRecorded ? `${item.meterAkhir} m³` : 'Belum'}
-                  </span>
-                </button>
-                );
-              })}
-              {jumpFilteredRows.length === 0 && (
-                <p className="p-3 text-center text-xs text-slate-500">
-                  Tidak ada pelanggan yang cocok.
-                </p>
-              )}
-            </div>
-          </div>
-        )}
       </div>
+
+      {/* Floating Search Customer Overlay (triggered from sticky top header) */}
+      {jumpPickerModal}
 
       {/* Feedback Banner (after saving or error) */}
       {feedback && (
@@ -1173,17 +1148,9 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
               )}
             </div>
 
-            {/* Save Button + Edit Button Below When Locked */}
+            {/* Edit Button When Locked */}
             {isMeterLocked ? (
-              <div className="mt-5 space-y-2.5">
-                <button
-                  type="button"
-                  disabled
-                  className="flex h-14 w-full cursor-not-allowed items-center justify-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-6 text-base font-extrabold text-emerald-800"
-                >
-                  <CheckCircle2 className="h-5 w-5 shrink-0" />
-                  <span>Tersimpan · Form Terkunci</span>
-                </button>
+              <div className="mt-5">
                 <button
                   type="button"
                   onClick={() => {

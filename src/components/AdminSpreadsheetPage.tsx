@@ -68,6 +68,7 @@ import {
   resolveFineEffectiveDate,
   SheetsApiError,
   syncAllRowsToGoogleSheet,
+  type ExcelImportResult,
   type ImportFailureItem,
 } from '../services/sheets';
 import { getAppSessionToken } from '../services/auth';
@@ -148,6 +149,8 @@ interface AdminSpreadsheetPageProps {
   isTreasurerSession?: boolean;
   workbook: SandboxDataset | null;
   viewMode?: 'office' | 'field';
+  fieldSearchOpen?: boolean;
+  onFieldSearchOpenChange?: (open: boolean) => void;
   onSwitchToOffice?: () => void;
   onCreateWorkbook: (title: string, defaultPrice: number, periode: string) => void;
   onActivateSample: () => void;
@@ -172,6 +175,8 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   isTreasurerSession = false,
   workbook,
   viewMode = 'office',
+  fieldSearchOpen,
+  onFieldSearchOpenChange,
   onSwitchToOffice,
   onCreateWorkbook,
   onActivateSample,
@@ -284,11 +289,22 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [importSummary, setImportSummary] = useState<{
     fileName: string;
+    targetPeriode?: string;
     added: number;
     updated: number;
+    skipped: number;
     failed: ImportFailureItem[];
     missingNoMeterHeader: boolean;
     totalDataRows: number;
+  } | null>(null);
+  const [pendingExcelImport, setPendingExcelImport] = useState<{
+    fileName: string;
+    result: ExcelImportResult;
+    detectedPeriode: string;
+    targetMode: 'new' | 'existing';
+    newPeriodeName: string;
+    existingPeriode: string;
+    conflictPolicy: 'skip' | 'overwrite';
   } | null>(null);
   const [bulkPriceInput, setBulkPriceInput] = useState<string>(
     formatThousandInput(DEFAULT_TIER_TARIFF.tier1Price)
@@ -1017,6 +1033,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
           fileName: file.name,
           added: 0,
           updated: 0,
+          skipped: 0,
           failed: result.failed,
           missingNoMeterHeader: true,
           totalDataRows: result.totalDataRows,
@@ -1028,126 +1045,268 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
         return;
       }
 
-      // First-time import when workspace has no workbook yet
-      if (!workbook) {
-        if (result.rows.length === 0) {
-          setImportSummary({
-            fileName: file.name,
-            added: 0,
-            updated: 0,
-            failed: result.failed,
-            missingNoMeterHeader: false,
-            totalDataRows: result.totalDataRows,
-          });
-          setStatusBanner({
-            type: 'error',
-            text: `Tidak ada data valid yang dapat diimpor dari "${file.name}" (${result.failed.length} baris gagal).`,
-          });
-          return;
-        }
-        const cleanName =
-          file.name.replace(/\.(xlsx|xls|csv)$/i, '') || 'Buku Meteran Air';
-        const resolvedTitle = tenant?.name ? `${tenant.name} - Buku Meteran` : cleanName;
-        const detectedPeriode = result.rows.find((r) => r.periode)?.periode || defaultPeriode;
-        onImportRows(resolvedTitle, detectedPeriode, result.rows);
+      if (result.rows.length === 0) {
         setImportSummary({
           fileName: file.name,
-          added: result.rows.length,
+          added: 0,
           updated: 0,
+          skipped: 0,
           failed: result.failed,
           missingNoMeterHeader: false,
           totalDataRows: result.totalDataRows,
         });
         setStatusBanner({
-          type: result.failed.length > 0 ? 'info' : 'success',
-          text: `Import "${file.name}" selesai: ${result.rows.length} baru, 0 diperbarui, ${result.failed.length} gagal.`,
+          type: 'error',
+          text: `Tidak ada data valid yang dapat diimpor dari "${file.name}" (${result.failed.length} baris gagal).`,
         });
         return;
       }
 
-      // Merge / upsert into existing workbook without touching non-matching customer rows
-      const existingRows = workbook.sheetsByName[workbook.activePeriode] || [];
-      const mergedRows = [...existingRows];
-      const indexByKey = new Map<string, number>();
-      mergedRows.forEach((r, idx) => {
-        const key = normalizeCustomerCodeKey(r.noMeter);
-        if (key && !indexByKey.has(key)) {
-          indexByKey.set(key, idx);
-        }
-      });
+      const rawDetected = result.presentColumns.periode
+        ? result.rows.find((r) => r.periode && r.periode.trim())?.periode.trim() || ''
+        : '';
+      const detectedPeriode = rawDetected.slice(0, 60);
 
-      let nextNo = mergedRows.length > 0 ? Math.max(...mergedRows.map((r) => r.no)) + 1 : 1;
-      let nextSheetRow =
-        mergedRows.length > 0 ? Math.max(...mergedRows.map((r) => r.sheetRowNumber)) + 1 : 2;
-      let added = 0;
-      let updated = 0;
-      const pc = result.presentColumns;
-
-      for (const imp of result.rows) {
-        const key = normalizeCustomerCodeKey(imp.noMeter);
-        const existingIdx = indexByKey.get(key);
-        if (existingIdx !== undefined) {
-          const prev = mergedRows[existingIdx];
-          mergedRows[existingIdx] = {
-            ...prev,
-            // Preserve exact text representation of customer code from Excel
-            noMeter: imp.noMeter,
-            no: pc.no && imp.no > 0 ? imp.no : prev.no,
-            nama: pc.nama ? imp.nama : prev.nama,
-            alamat: pc.alamat ? imp.alamat : prev.alamat,
-            noWa: pc.noWa ? imp.noWa : prev.noWa,
-            meterAwal: pc.meterAwal ? imp.meterAwal : prev.meterAwal,
-            meterAkhir: pc.meterAkhir ? imp.meterAkhir : prev.meterAkhir,
-            harga: pc.harga ? imp.harga : prev.harga,
-            telatBulan: pc.telatBulan ? imp.telatBulan : prev.telatBulan,
-            status: pc.status ? imp.status : prev.status,
-            periode: pc.periode && imp.periode ? imp.periode : prev.periode,
-          };
-          updated++;
-        } else {
-          mergedRows.push({
-            ...imp,
-            sheetRowNumber: nextSheetRow++,
-            no: pc.no && imp.no > 0 ? imp.no : nextNo,
-            periode: pc.periode && imp.periode ? imp.periode : workbook.activePeriode,
-          });
-          nextNo++;
-          indexByKey.set(key, mergedRows.length - 1);
-          added++;
-        }
+      if (!workbook) {
+        setPendingExcelImport({
+          fileName: file.name,
+          result,
+          detectedPeriode,
+          targetMode: 'new',
+          newPeriodeName: detectedPeriode || defaultPeriode.slice(0, 60),
+          existingPeriode: '',
+          conflictPolicy: 'skip',
+        });
+        return;
       }
 
-      if (added > 0 || updated > 0) {
-        onUpdateWorkbook((prev) => {
-          if (!prev) return prev;
-          return {
-            ...prev,
-            sheetsByName: {
-              ...prev.sheetsByName,
-              [prev.activePeriode]: mergedRows,
-            },
-          };
+      const matchedExisting = detectedPeriode
+        ? workbook.periodes.find(
+            (p) => p.trim().toLowerCase() === detectedPeriode.toLowerCase()
+          )
+        : undefined;
+
+      if (detectedPeriode && !matchedExisting) {
+        setPendingExcelImport({
+          fileName: file.name,
+          result,
+          detectedPeriode,
+          targetMode: 'new',
+          newPeriodeName: detectedPeriode,
+          existingPeriode: workbook.activePeriode,
+          conflictPolicy: 'skip',
+        });
+      } else {
+        setPendingExcelImport({
+          fileName: file.name,
+          result,
+          detectedPeriode,
+          targetMode: 'existing',
+          newPeriodeName: '',
+          existingPeriode: matchedExisting || workbook.activePeriode,
+          conflictPolicy: 'skip',
         });
       }
-
-      setImportSummary({
-        fileName: file.name,
-        added,
-        updated,
-        failed: result.failed,
-        missingNoMeterHeader: false,
-        totalDataRows: result.totalDataRows,
-      });
-      setStatusBanner({
-        type: result.failed.length > 0 ? 'info' : 'success',
-        text: `Import "${file.name}" selesai: ${added} baru, ${updated} diperbarui, ${result.failed.length} gagal.`,
-      });
     } catch {
       setStatusBanner({
         type: 'error',
         text: 'Gagal membaca file Excel. Pastikan file berformat .xlsx, .xls, atau .csv.',
       });
     }
+  };
+
+  const pendingImportAnalysis = useMemo(() => {
+    if (!pendingExcelImport) return null;
+    const isNewMode = !workbook || pendingExcelImport.targetMode === 'new';
+    const trimmedNew = pendingExcelImport.newPeriodeName.trim();
+    const targetPeriode = isNewMode ? trimmedNew : pendingExcelImport.existingPeriode;
+
+    let nameError = '';
+    if (isNewMode) {
+      if (!trimmedNew) {
+        nameError = 'Nama periode baru wajib diisi (contoh: Oktober 2026).';
+      } else if (trimmedNew.length > 60) {
+        nameError = 'Nama periode maksimal 60 karakter.';
+      } else if (
+        workbook &&
+        workbook.periodes.length >= 60
+      ) {
+        nameError = 'Batas maksimal 60 tab periode pada ruang kerja ini sudah tercapai.';
+      } else if (
+        workbook &&
+        workbook.periodes.some(
+          (p) => p.trim().toLowerCase() === trimmedNew.toLowerCase()
+        )
+      ) {
+        nameError = `Periode "${trimmedNew}" sudah ada. Pilih "Pilih Periode yang Sudah Ada" atau gunakan nama lain.`;
+      }
+    } else if (!targetPeriode) {
+      nameError = 'Pilih tab periode tujuan.';
+    }
+
+    const existingRows =
+      !isNewMode && workbook ? workbook.sheetsByName[targetPeriode] || [] : [];
+    const existingKeys = new Set<string>();
+    existingRows.forEach((r) => {
+      const k = normalizeCustomerCodeKey(r.noMeter);
+      if (k) existingKeys.add(k);
+    });
+
+    let wouldAdd = 0;
+    let conflictCount = 0;
+    for (const imp of pendingExcelImport.result.rows) {
+      const k = normalizeCustomerCodeKey(imp.noMeter);
+      if (existingKeys.has(k)) {
+        conflictCount++;
+      } else {
+        wouldAdd++;
+      }
+    }
+
+    const wouldUpdate =
+      pendingExcelImport.conflictPolicy === 'overwrite' ? conflictCount : 0;
+    const wouldSkip =
+      pendingExcelImport.conflictPolicy === 'skip' ? conflictCount : 0;
+    const canSubmit = !nameError && (wouldAdd > 0 || wouldUpdate > 0);
+
+    return {
+      isNewMode,
+      targetPeriode,
+      nameError,
+      existingRowCount: existingRows.length,
+      wouldAdd,
+      conflictCount,
+      wouldUpdate,
+      wouldSkip,
+      canSubmit,
+    };
+  }, [pendingExcelImport, workbook]);
+
+  const handleConfirmPendingExcelImport = () => {
+    if (!pendingExcelImport || !pendingImportAnalysis || !pendingImportAnalysis.canSubmit) {
+      return;
+    }
+
+    const { fileName, result, conflictPolicy } = pendingExcelImport;
+    const { isNewMode, targetPeriode } = pendingImportAnalysis;
+    const normalizedRows: MeterRecord[] = result.rows.map((r) => ({
+      ...r,
+      periode: targetPeriode,
+    }));
+
+    if (!workbook) {
+      const cleanName =
+        fileName.replace(/\.(xlsx|xls|csv)$/i, '') || 'Buku Meteran Air';
+      const resolvedTitle = tenant?.name ? `${tenant.name} - Buku Meteran` : cleanName;
+      onImportRows(resolvedTitle, targetPeriode, normalizedRows);
+      setPendingExcelImport(null);
+      setImportSummary({
+        fileName,
+        targetPeriode,
+        added: normalizedRows.length,
+        updated: 0,
+        skipped: 0,
+        failed: result.failed,
+        missingNoMeterHeader: false,
+        totalDataRows: result.totalDataRows,
+      });
+      setStatusBanner({
+        type: result.failed.length > 0 ? 'info' : 'success',
+        text: `Import "${fileName}" ke periode "${targetPeriode}" selesai: ${normalizedRows.length} baru, 0 diperbarui, 0 dilewati, ${result.failed.length} gagal.`,
+      });
+      return;
+    }
+
+    const existingRows = isNewMode ? [] : workbook.sheetsByName[targetPeriode] || [];
+    const mergedRows = [...existingRows];
+    const indexByKey = new Map<string, number>();
+    mergedRows.forEach((r, idx) => {
+      const key = normalizeCustomerCodeKey(r.noMeter);
+      if (key && !indexByKey.has(key)) {
+        indexByKey.set(key, idx);
+      }
+    });
+
+    let nextNo = mergedRows.length > 0 ? Math.max(...mergedRows.map((r) => r.no)) + 1 : 1;
+    let nextSheetRow =
+      mergedRows.length > 0
+        ? Math.max(...mergedRows.map((r) => r.sheetRowNumber)) + 1
+        : 2;
+    let added = 0;
+    let updated = 0;
+    let skipped = 0;
+    const pc = result.presentColumns;
+
+    for (const imp of normalizedRows) {
+      const key = normalizeCustomerCodeKey(imp.noMeter);
+      const existingIdx = indexByKey.get(key);
+      if (existingIdx !== undefined) {
+        if (conflictPolicy === 'skip') {
+          skipped++;
+          continue;
+        }
+        const prev = mergedRows[existingIdx];
+        mergedRows[existingIdx] = {
+          ...prev,
+          // Preserve exact text representation of customer code and existing hasMeterPhoto flag
+          noMeter: imp.noMeter,
+          no: pc.no && imp.no > 0 ? imp.no : prev.no,
+          nama: pc.nama ? imp.nama : prev.nama,
+          alamat: pc.alamat ? imp.alamat : prev.alamat,
+          noWa: pc.noWa ? imp.noWa : prev.noWa,
+          meterAwal: pc.meterAwal ? imp.meterAwal : prev.meterAwal,
+          meterAkhir: pc.meterAkhir ? imp.meterAkhir : prev.meterAkhir,
+          harga: pc.harga ? imp.harga : prev.harga,
+          telatBulan: pc.telatBulan ? imp.telatBulan : prev.telatBulan,
+          status: pc.status ? imp.status : prev.status,
+          periode: targetPeriode,
+        };
+        updated++;
+      } else {
+        mergedRows.push({
+          ...imp,
+          sheetRowNumber: nextSheetRow++,
+          no: pc.no && imp.no > 0 ? imp.no : nextNo,
+          periode: targetPeriode,
+        });
+        nextNo++;
+        indexByKey.set(key, mergedRows.length - 1);
+        added++;
+      }
+    }
+
+    onUpdateWorkbook((prev) => {
+      if (!prev) return prev;
+      const newPeriodes = prev.periodes.includes(targetPeriode)
+        ? prev.periodes
+        : [...prev.periodes, targetPeriode];
+      return {
+        ...prev,
+        periodes: newPeriodes,
+        activePeriode: targetPeriode,
+        sheetsByName: {
+          ...prev.sheetsByName,
+          [targetPeriode]: mergedRows,
+        },
+      };
+    });
+
+    setCurrentPage(1);
+    setPendingExcelImport(null);
+    setImportSummary({
+      fileName,
+      targetPeriode,
+      added,
+      updated,
+      skipped,
+      failed: result.failed,
+      missingNoMeterHeader: false,
+      totalDataRows: result.totalDataRows,
+    });
+    setStatusBanner({
+      type: result.failed.length > 0 ? 'info' : 'success',
+      text: `Import "${fileName}" ke "${targetPeriode}" selesai: ${added} baru, ${updated} diperbarui, ${skipped} dilewati, ${result.failed.length} gagal.`,
+    });
   };
 
   const handleOpenAdminPhotoViewer = (targetRow: MeterRecord) => {
@@ -1843,6 +2002,330 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     </div>
   ) : null;
 
+  const importPeriodModal =
+    pendingExcelImport && pendingImportAnalysis ? (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="import-period-modal-title"
+        onClick={() => setPendingExcelImport(null)}
+        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-xs"
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+        >
+          <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
+            <div className="min-w-0">
+              <h2
+                id="import-period-modal-title"
+                className="text-base font-bold text-slate-900"
+              >
+                Atur Periode & Konfirmasi Impor
+              </h2>
+              <p className="mt-0.5 truncate text-xs text-slate-500">
+                {pendingExcelImport.fileName}
+                <span aria-hidden="true"> · </span>
+                <span className="font-mono-num">
+                  {pendingExcelImport.result.rows.length} baris valid
+                </span>
+                {pendingExcelImport.result.failed.length > 0 && (
+                  <>
+                    <span aria-hidden="true"> · </span>
+                    <span className="font-mono-num text-red-700">
+                      {pendingExcelImport.result.failed.length} gagal
+                    </span>
+                  </>
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPendingExcelImport(null)}
+              aria-label="Tutup dialog impor"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          <div className="max-h-[75dvh] space-y-4 overflow-y-auto px-5 py-4">
+            {workbook && workbook.periodes.length > 0 && (
+              <div>
+                <p className="mb-1.5 text-xs font-semibold text-slate-700">
+                  Tujuan Periode
+                </p>
+                <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPendingExcelImport((prev) =>
+                        prev ? { ...prev, targetMode: 'new' } : prev
+                      )
+                    }
+                    className={`min-h-[42px] rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                      pendingExcelImport.targetMode === 'new'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Buat Periode Baru
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPendingExcelImport((prev) =>
+                        prev ? { ...prev, targetMode: 'existing' } : prev
+                      )
+                    }
+                    className={`min-h-[42px] rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                      pendingExcelImport.targetMode === 'existing'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Periode yang Sudah Ada
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {pendingImportAnalysis.isNewMode ? (
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="import-new-periode-name"
+                    className="text-xs font-semibold text-slate-700"
+                  >
+                    Nama Periode Baru
+                  </label>
+                  <span className="font-mono-num text-[11px] text-slate-400">
+                    {pendingExcelImport.newPeriodeName.trim().length}/60
+                  </span>
+                </div>
+                <input
+                  id="import-new-periode-name"
+                  type="text"
+                  maxLength={60}
+                  value={pendingExcelImport.newPeriodeName}
+                  onChange={(e) =>
+                    setPendingExcelImport((prev) =>
+                      prev ? { ...prev, newPeriodeName: e.target.value } : prev
+                    )
+                  }
+                  placeholder="Contoh: Oktober 2026"
+                  className={`min-h-[44px] w-full rounded-xl border px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 ${
+                    pendingImportAnalysis.nameError
+                      ? 'border-red-300 focus:border-red-500 focus:ring-red-100'
+                      : 'border-slate-300 focus:border-blue-500 focus:ring-blue-100'
+                  }`}
+                />
+                {pendingImportAnalysis.nameError ? (
+                  <p className="mt-1.5 flex items-start gap-1.5 text-xs text-red-700">
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>{pendingImportAnalysis.nameError}</span>
+                  </p>
+                ) : (
+                  <p className="mt-1.5 text-xs text-slate-500">
+                    {pendingExcelImport.detectedPeriode
+                      ? `Dibaca otomatis dari kolom Periode di Excel ("${pendingExcelImport.detectedPeriode}"). Anda bebas mengedit nama ini.`
+                      : 'File tidak memiliki kolom Periode. Silakan ketik nama bulan arsip yang diinginkan.'}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div>
+                <label
+                  htmlFor="import-existing-periode"
+                  className="mb-1 block text-xs font-semibold text-slate-700"
+                >
+                  Pilih Tab Periode Tujuan
+                </label>
+                <select
+                  id="import-existing-periode"
+                  value={pendingExcelImport.existingPeriode}
+                  onChange={(e) =>
+                    setPendingExcelImport((prev) =>
+                      prev ? { ...prev, existingPeriode: e.target.value } : prev
+                    )
+                  }
+                  className="min-h-[44px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
+                >
+                  {(workbook?.periodes || []).map((pName) => (
+                    <option key={pName} value={pName}>
+                      {pName} ({(workbook?.sheetsByName[pName] || []).length} pelanggan)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {!pendingImportAnalysis.isNewMode &&
+              pendingImportAnalysis.existingRowCount > 0 && (
+                <div>
+                  <p className="mb-1.5 text-xs font-semibold text-slate-700">
+                    Jika Nomor Pelanggan Sudah Ada di Tab Ini
+                  </p>
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingExcelImport((prev) =>
+                          prev ? { ...prev, conflictPolicy: 'skip' } : prev
+                        )
+                      }
+                      className={`flex min-h-[48px] w-full items-start gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
+                        pendingExcelImport.conflictPolicy === 'skip'
+                          ? 'border-emerald-500 bg-emerald-50/70'
+                          : 'border-slate-200 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <span
+                        className={`mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                          pendingExcelImport.conflictPolicy === 'skip'
+                            ? 'border-emerald-600 bg-emerald-600'
+                            : 'border-slate-300'
+                        }`}
+                      >
+                        {pendingExcelImport.conflictPolicy === 'skip' && (
+                          <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                        )}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-xs font-bold text-slate-900">
+                          Lewati aman (Disarankan)
+                        </span>
+                        <span className="mt-0.5 block text-[11px] text-slate-600">
+                          Data pelanggan yang sudah ada di tab ini tidak diubah sama sekali.
+                        </span>
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingExcelImport((prev) =>
+                          prev ? { ...prev, conflictPolicy: 'overwrite' } : prev
+                        )
+                      }
+                      className={`flex min-h-[48px] w-full items-start gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
+                        pendingExcelImport.conflictPolicy === 'overwrite'
+                          ? 'border-amber-500 bg-amber-50/70'
+                          : 'border-slate-200 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <span
+                        className={`mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                          pendingExcelImport.conflictPolicy === 'overwrite'
+                            ? 'border-amber-600 bg-amber-600'
+                            : 'border-slate-300'
+                        }`}
+                      >
+                        {pendingExcelImport.conflictPolicy === 'overwrite' && (
+                          <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                        )}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-xs font-bold text-slate-900">
+                          Perbarui kolom yang ada di Excel
+                        </span>
+                        <span className="mt-0.5 block text-[11px] text-slate-600">
+                          Menimpa nilai kolom yang tersedia di file Excel untuk nomor pelanggan yang cocok di tab ini saja.
+                        </span>
+                      </span>
+                    </button>
+                  </div>
+
+                  {pendingExcelImport.conflictPolicy === 'overwrite' &&
+                    pendingImportAnalysis.conflictCount > 0 && (
+                      <div className="mt-2 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
+                        <span>
+                          <strong className="font-mono-num">
+                            {pendingImportAnalysis.conflictCount}
+                          </strong>{' '}
+                          data pelanggan yang sudah ada di tab{' '}
+                          <strong>{pendingImportAnalysis.targetPeriode}</strong> akan diperbarui.
+                        </span>
+                      </div>
+                    )}
+                </div>
+              )}
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <p className="mb-2 text-[11px] font-semibold text-slate-600">
+                Pratinjau Hasil Impor
+              </p>
+              <div className="grid grid-cols-3 divide-x divide-slate-200 text-center">
+                <div className="px-2">
+                  <p className="text-[11px] text-slate-500">Baru</p>
+                  <p className="font-mono-num mt-0.5 text-lg font-extrabold text-emerald-700">
+                    {pendingImportAnalysis.wouldAdd}
+                  </p>
+                </div>
+                <div className="px-2">
+                  <p className="text-[11px] text-slate-500">
+                    {pendingExcelImport.conflictPolicy === 'overwrite'
+                      ? 'Akan Diperbarui'
+                      : 'Dilewati (Aman)'}
+                  </p>
+                  <p
+                    className={`font-mono-num mt-0.5 text-lg font-extrabold ${
+                      pendingExcelImport.conflictPolicy === 'overwrite'
+                        ? 'text-amber-700'
+                        : 'text-slate-700'
+                    }`}
+                  >
+                    {pendingExcelImport.conflictPolicy === 'overwrite'
+                      ? pendingImportAnalysis.wouldUpdate
+                      : pendingImportAnalysis.wouldSkip}
+                  </p>
+                </div>
+                <div className="px-2">
+                  <p className="text-[11px] text-slate-500">Gagal</p>
+                  <p
+                    className={`font-mono-num mt-0.5 text-lg font-extrabold ${
+                      pendingExcelImport.result.failed.length > 0
+                        ? 'text-red-700'
+                        : 'text-slate-700'
+                    }`}
+                  >
+                    {pendingExcelImport.result.failed.length}
+                  </p>
+                </div>
+              </div>
+              <p className="mt-2.5 border-t border-slate-200 pt-2 text-[11px] leading-relaxed text-slate-500">
+                Setelah disimpan, layar otomatis berpindah ke tab periode tujuan. Tab periode lain tidak ikut berubah.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-col-reverse gap-2 border-t border-slate-200 bg-slate-50/60 px-5 py-3.5 sm:flex-row sm:justify-end">
+            <button
+              type="button"
+              onClick={() => setPendingExcelImport(null)}
+              className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              disabled={!pendingImportAnalysis.canSubmit}
+              onClick={handleConfirmPendingExcelImport}
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-5 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+            >
+              <Check className="h-4 w-4 shrink-0" />
+              <span className="truncate">
+                {pendingImportAnalysis.targetPeriode
+                  ? `Simpan ke "${pendingImportAnalysis.targetPeriode}"`
+                  : 'Simpan Impor'}
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+    ) : null;
+
   const orgProfileModal = showOrgModal ? (
     <div
       role="dialog"
@@ -2091,7 +2574,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                 <p className="mt-0.5 text-xs text-slate-500">
                   {importSummary.missingNoMeterHeader
                     ? 'Kolom "Nomor Pelanggan" tidak ditemukan di baris judul file.'
-                    : `Total baris terbaca: ${importSummary.totalDataRows}`}
+                    : `Total baris terbaca: ${importSummary.totalDataRows}${importSummary.targetPeriode ? ` · Periode tujuan: ${importSummary.targetPeriode}` : ''}`}
                 </p>
               </div>
               <button
@@ -2102,7 +2585,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                 Tutup Ringkasan
               </button>
             </div>
-            <div className="mt-3 grid grid-cols-3 gap-2">
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
               <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-center">
                 <p className="text-[11px] font-medium text-emerald-800">Data Baru</p>
                 <p className="font-mono-num text-lg font-extrabold text-emerald-900">
@@ -2115,9 +2598,15 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                   {importSummary.updated}
                 </p>
               </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-center">
+                <p className="text-[11px] font-medium text-slate-600">Dilewati (Aman)</p>
+                <p className="font-mono-num text-lg font-extrabold text-slate-800">
+                  {importSummary.skipped}
+                </p>
+              </div>
               <div className={`rounded-lg border p-2.5 text-center ${importSummary.failed.length > 0 ? 'border-red-200 bg-red-50' : 'border-slate-200 bg-slate-50'}`}>
                 <p className={`text-[11px] font-medium ${importSummary.failed.length > 0 ? 'text-red-800' : 'text-slate-600'}`}>
-                  Gagal / Dilewati
+                  Gagal
                 </p>
                 <p className={`font-mono-num text-lg font-extrabold ${importSummary.failed.length > 0 ? 'text-red-900' : 'text-slate-800'}`}>
                   {importSummary.failed.length}
@@ -2246,6 +2735,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
         </div>
 
         {addCustomerModal}
+        {importPeriodModal}
 
         <AdminAccessModal
           isOpen={showAdminAccessModal}
@@ -2324,6 +2814,8 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
           )
         }
         onSwitchToOffice={() => onSwitchToOffice?.()}
+        jumpPickerOpen={fieldSearchOpen}
+        onJumpPickerOpenChange={onFieldSearchOpenChange}
       />
     );
   }
@@ -2609,7 +3101,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
               <p className="mt-0.5 text-xs text-slate-500">
                 {importSummary.missingNoMeterHeader
                   ? 'Kolom "Nomor Pelanggan" tidak ditemukan di baris judul file.'
-                  : `Total baris terbaca: ${importSummary.totalDataRows} · Data pelanggan lama yang nomornya tidak cocok tetap aman dan tidak berubah.`}
+                  : `Total baris terbaca: ${importSummary.totalDataRows}${importSummary.targetPeriode ? ` · Periode tujuan: ${importSummary.targetPeriode}` : ''} · Tab periode lain tetap aman dan tidak berubah.`}
               </p>
             </div>
             <button
@@ -2620,7 +3112,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
               Tutup Ringkasan
             </button>
           </div>
-          <div className="mt-3 grid grid-cols-3 gap-2">
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
             <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-center">
               <p className="text-[11px] font-medium text-emerald-800">Data Baru</p>
               <p className="font-mono-num text-lg font-extrabold text-emerald-900">
@@ -2633,9 +3125,15 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                 {importSummary.updated}
               </p>
             </div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-center">
+              <p className="text-[11px] font-medium text-slate-600">Dilewati (Aman)</p>
+              <p className="font-mono-num text-lg font-extrabold text-slate-800">
+                {importSummary.skipped}
+              </p>
+            </div>
             <div className={`rounded-lg border p-2.5 text-center ${importSummary.failed.length > 0 ? 'border-red-200 bg-red-50' : 'border-slate-200 bg-slate-50'}`}>
               <p className={`text-[11px] font-medium ${importSummary.failed.length > 0 ? 'text-red-800' : 'text-slate-600'}`}>
-                Gagal / Dilewati
+                Gagal
               </p>
               <p className={`font-mono-num text-lg font-extrabold ${importSummary.failed.length > 0 ? 'text-red-900' : 'text-slate-800'}`}>
                 {importSummary.failed.length}
@@ -3870,6 +4368,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       />
 
       {addCustomerModal}
+      {importPeriodModal}
       {orgProfileModal}
 
       <AdminAccessModal
