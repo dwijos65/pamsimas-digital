@@ -32,14 +32,15 @@ import type {
 } from '../types/meter';
 import type { TenantProfile } from '../services/tenantCloud';
 import {
+  buildAlamatFilterOptions,
   computeMeterRow,
   DEFAULT_ADMIN_FEE_CONFIG,
   DEFAULT_FINE_CONFIG,
   DEFAULT_TIER_TARIFF,
-  DUSUN_FILTER_OPTIONS,
+  EMPTY_ALAMAT_FILTER_KEY,
   formatRupiah,
   formatThousandInput,
-  getDusunFromCustomerCode,
+  normalizeAlamatKey,
   normalizeWaPhone,
   parseThousandInput,
 } from '../services/sheets';
@@ -255,8 +256,8 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
     });
   }, [summary.rows, ledgerFilter, ledgerSearch]);
 
-  const hasOtherDusunUnpaid = useMemo(
-    () => unpaidRows.some((r) => !getDusunFromCustomerCode(r.noMeter)),
+  const unpaidAlamatFilterData = useMemo(
+    () => buildAlamatFilterOptions(unpaidRows),
     [unpaidRows]
   );
 
@@ -265,21 +266,19 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
     const compactQ = q.replace(/[\s.\-_]/g, '');
     return unpaidRows.filter((row) => {
       if (arrearsFilter === 'overdue' && row.telatBulan < 1) return false;
-      const dusunInfo = getDusunFromCustomerCode(row.noMeter);
-      if (arrearsDusunFilter === 'other') {
-        if (dusunInfo) return false;
+      const addrKey = normalizeAlamatKey(row.alamat);
+      if (arrearsDusunFilter === EMPTY_ALAMAT_FILTER_KEY) {
+        if (addrKey) return false;
       } else if (arrearsDusunFilter !== 'all') {
-        if (dusunInfo?.code !== arrearsDusunFilter) return false;
+        if (addrKey !== arrearsDusunFilter) return false;
       }
       if (!q) return true;
       const lowerNo = row.noMeter.toLowerCase();
       const compactNo = lowerNo.replace(/[\s.\-_]/g, '');
-      const dusunName = (dusunInfo?.name || '').toLowerCase();
       return (
         row.nama.toLowerCase().includes(q) ||
         lowerNo.includes(q) ||
         (compactQ !== '' && compactNo.includes(compactQ)) ||
-        dusunName.includes(q) ||
         row.alamat.toLowerCase().includes(q)
       );
     });
@@ -1049,16 +1048,20 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
                 <select
                   value={arrearsDusunFilter}
                   onChange={(e) => setArrearsDusunFilter(e.target.value)}
-                  aria-label="Filter tunggakan berdasarkan dusun"
-                  className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 focus:border-blue-600 focus:outline-none"
+                  aria-label="Filter tunggakan berdasarkan alamat"
+                  className="h-9 max-w-[210px] rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 focus:border-blue-600 focus:outline-none"
                 >
-                  <option value="all">Semua Dusun</option>
-                  {DUSUN_FILTER_OPTIONS.map((d) => (
-                    <option key={d.code} value={d.code}>
-                      {d.label}
+                  <option value="all">Semua Alamat</option>
+                  {unpaidAlamatFilterData.options.map((d) => (
+                    <option key={d.key} value={d.key}>
+                      {d.label} ({d.count})
                     </option>
                   ))}
-                  {hasOtherDusunUnpaid && <option value="other">Kode Lainnya</option>}
+                  {unpaidAlamatFilterData.emptyCount > 0 && (
+                    <option value={EMPTY_ALAMAT_FILTER_KEY}>
+                      Tanpa Alamat ({unpaidAlamatFilterData.emptyCount})
+                    </option>
+                  )}
                 </select>
               </div>
               <div className="grid w-full grid-cols-2 gap-1.5 text-[11px] sm:flex sm:w-auto sm:items-center sm:text-xs font-semibold">
@@ -1116,15 +1119,10 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 bg-white">
-                    {filteredArrearsRows.map((row) => {
-                      const dusunInfo = getDusunFromCustomerCode(row.noMeter);
-                      return (
+                    {filteredArrearsRows.map((row) => (
                       <tr key={`${row.noMeter}-${row.sheetRowNumber}`} className="hover:bg-slate-50/60">
                         <td className="px-3 py-2.5 whitespace-nowrap">
                           <p className="font-mono-num font-bold text-slate-800">{row.noMeter}</p>
-                          {dusunInfo && (
-                            <p className="text-[11px] font-medium text-blue-700">{dusunInfo.name}</p>
-                          )}
                         </td>
                         <td className="px-3 py-2.5">
                           <p className="font-semibold text-slate-900">{row.nama || '-'}</p>
@@ -1174,8 +1172,7 @@ export const BendaharaPage: React.FC<BendaharaPageProps> = ({
                           </div>
                         </td>
                       </tr>
-                      );
-                    })}
+                    ))}
                   </tbody>
                 </table>
               </div>

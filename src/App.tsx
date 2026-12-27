@@ -14,6 +14,7 @@ import {
 import { AdminSpreadsheetPage } from './components/AdminSpreadsheetPage';
 import { BendaharaPage } from './components/BendaharaPage';
 import { CustomerBillPage } from './components/CustomerBillPage';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { RoleLoginPortal } from './components/RoleLoginPortal';
 import { SellerPanelPage } from './components/SellerPanelPage';
 import { TreasurerAccountsModal } from './components/TreasurerAccountsModal';
@@ -229,11 +230,13 @@ export default function App() {
   >('idle');
   const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
   const [fieldSearchOpen, setFieldSearchOpen] = useState(false);
+  const [mobileAccountMenuOpen, setMobileAccountMenuOpen] = useState(false);
 
   useEffect(() => {
     if (activeTab !== 'field') {
       setFieldSearchOpen(false);
     }
+    setMobileAccountMenuOpen(false);
   }, [activeTab]);
 
   // Role & Authentication State (guest | customer | admin) + staff sub-role
@@ -1237,7 +1240,11 @@ export default function App() {
             userRole === 'customer' ||
             staffRole === 'treasurer' ||
             isSellerMode) && (
-            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 border-t border-slate-100 pt-1.5">
+            <div
+              className={`${
+                userRole === 'admin' ? 'hidden sm:flex' : 'flex'
+              } flex-wrap items-center justify-between gap-x-2 gap-y-2 border-t border-slate-100 pt-1.5`}
+            >
               <nav className="flex items-center gap-2.5 sm:gap-6 text-[11px] sm:text-sm font-semibold text-slate-500 shrink-0">
                 {userRole === 'admin' && (
                   <>
@@ -1551,7 +1558,11 @@ export default function App() {
       </main>
 
       {/* Clean Footer */}
-      <footer className="no-print border-t border-slate-200/80 bg-white/85">
+      <footer
+        className={`no-print border-t border-slate-200/80 bg-white/85 ${
+          userRole === 'admin' ? 'pb-[calc(env(safe-area-inset-bottom)+4.25rem)] sm:pb-0' : ''
+        }`}
+      >
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-4 px-4 py-3.5 text-xs text-slate-500 sm:px-6">
           <div className="flex items-center gap-2">
             <img
@@ -1564,6 +1575,33 @@ export default function App() {
           <span className="text-slate-400">Kelola tagihan air warga dengan mudah</span>
         </div>
       </footer>
+
+      {userRole === 'admin' && (
+        <MobileBottomNav
+          activeTab={activeTab}
+          showTreasurer={staffRole === 'treasurer'}
+          isMenuOpen={mobileAccountMenuOpen}
+          workspaceName={
+            activeTenant?.name || workbook?.title || 'Ruang Kerja PAMSIMAS'
+          }
+          roleLabel={
+            isSellerSandboxSession
+              ? 'Mode Uji Coba Penjual'
+              : staffRole === 'treasurer'
+              ? 'Bendahara'
+              : 'Pemilik / Admin'
+          }
+          accountEmail={firebaseUser?.email || adminEmail}
+          canOpenSellerPanel={isSellerSandboxSession || isSellerMode}
+          canManageTreasurers={staffRole === 'owner' || isSellerSandboxSession}
+          onSelectTab={(tab) => setActiveTab(tab)}
+          onToggleMenu={setMobileAccountMenuOpen}
+          onOpenSellerPanel={() => setShowSellerPanel(true)}
+          onOpenTreasurerAccounts={() => setShowTreasurerAccountsModal(true)}
+          onOpenCustomerView={() => setActiveTab('customer')}
+          onSignOut={handleLogout}
+        />
+      )}
     </div>
   );
 }

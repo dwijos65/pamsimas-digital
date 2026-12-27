@@ -1938,6 +1938,50 @@ export function getDusunFromCustomerCode(
   return name ? { code, name } : null;
 }
 
+export const EMPTY_ALAMAT_FILTER_KEY = '__empty__';
+
+export interface AlamatFilterOption {
+  key: string;
+  label: string;
+  count: number;
+}
+
+export function getAlamatDisplayLabel(alamat?: string | null): string {
+  return String(alamat ?? '').trim().replace(/\s+/g, ' ');
+}
+
+export function normalizeAlamatKey(alamat?: string | null): string {
+  return getAlamatDisplayLabel(alamat).toLowerCase();
+}
+
+export function buildAlamatFilterOptions(
+  rows: ReadonlyArray<{ alamat?: string | null }>
+): { options: AlamatFilterOption[]; emptyCount: number } {
+  const map = new Map<string, AlamatFilterOption>();
+  let emptyCount = 0;
+
+  for (const row of rows) {
+    const label = getAlamatDisplayLabel(row.alamat);
+    if (!label) {
+      emptyCount++;
+      continue;
+    }
+    const key = label.toLowerCase();
+    const existing = map.get(key);
+    if (existing) {
+      existing.count++;
+    } else {
+      map.set(key, { key, label, count: 1 });
+    }
+  }
+
+  const options = Array.from(map.values()).sort((a, b) =>
+    a.label.localeCompare(b.label, 'id', { sensitivity: 'base' })
+  );
+
+  return { options, emptyCount };
+}
+
 export interface ImportFailureItem {
   excelRowNumber: number;
   noMeter: string;
@@ -2213,7 +2257,7 @@ export function exportRowsToExcel(
   const dataRows = rows.map((r) => [
     r.no,
     r.noMeter,
-    getDusunFromCustomerCode(r.noMeter)?.name || '',
+    getAlamatDisplayLabel(r.alamat),
     r.nama,
     r.alamat,
     r.meterAwal,

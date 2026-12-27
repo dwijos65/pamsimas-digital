@@ -22,13 +22,15 @@ import {
 } from 'lucide-react';
 import type { ComputedMeterRow, OrganizationProfile, SandboxDataset } from '../types/meter';
 import {
+  buildAlamatFilterOptions,
   calculateTieredBill,
   calculateTieredFine,
   DEFAULT_ADMIN_FEE_CONFIG,
-  DUSUN_FILTER_OPTIONS,
+  EMPTY_ALAMAT_FILTER_KEY,
   formatNumber,
   formatRupiah,
-  getDusunFromCustomerCode,
+  getAlamatDisplayLabel,
+  normalizeAlamatKey,
 } from '../services/sheets';
 import type { AdminFeeConfig, FineConfig, TierTariffConfig } from '../types/meter';
 import {
@@ -311,10 +313,18 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
     return currentRow;
   }, [currentRow, previewStats, parsedInput]);
 
-  const hasOtherDusunRows = useMemo(
-    () => rows.some((r) => !getDusunFromCustomerCode(r.noMeter)),
-    [rows]
-  );
+  const alamatFilterData = useMemo(() => buildAlamatFilterOptions(rows), [rows]);
+
+  useEffect(() => {
+    if (dusunFilter === 'all') return;
+    if (dusunFilter === EMPTY_ALAMAT_FILTER_KEY) {
+      if (alamatFilterData.emptyCount === 0) setDusunFilter('all');
+      return;
+    }
+    if (!alamatFilterData.options.some((o) => o.key === dusunFilter)) {
+      setDusunFilter('all');
+    }
+  }, [alamatFilterData, dusunFilter]);
 
   const jumpFilteredRows = useMemo(() => {
     const q = jumpSearch.trim().toLowerCase();
@@ -324,11 +334,9 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
       .filter((r) => {
         const lowerNo = r.noMeter.toLowerCase();
         const compactNo = lowerNo.replace(/[\s.\-_]/g, '');
-        const dusunName = (getDusunFromCustomerCode(r.noMeter)?.name || '').toLowerCase();
         return (
           lowerNo.includes(q) ||
           (compactQ !== '' && compactNo.includes(compactQ)) ||
-          dusunName.includes(q) ||
           r.nama.toLowerCase().includes(q) ||
           r.alamat.toLowerCase().includes(q)
         );
@@ -458,20 +466,18 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
     const q = listSearch.trim().toLowerCase();
     const compactQ = q.replace(/[\s.\-_]/g, '');
     return displayList.filter((r) => {
-      const dusunInfo = getDusunFromCustomerCode(r.noMeter);
-      if (dusunFilter === 'other') {
-        if (dusunInfo) return false;
+      const addrKey = normalizeAlamatKey(r.alamat);
+      if (dusunFilter === EMPTY_ALAMAT_FILTER_KEY) {
+        if (addrKey) return false;
       } else if (dusunFilter !== 'all') {
-        if (dusunInfo?.code !== dusunFilter) return false;
+        if (addrKey !== dusunFilter) return false;
       }
       if (!q) return true;
       const lowerNo = r.noMeter.toLowerCase();
       const compactNo = lowerNo.replace(/[\s.\-_]/g, '');
-      const dusunName = (dusunInfo?.name || '').toLowerCase();
       return (
         lowerNo.includes(q) ||
         (compactQ !== '' && compactNo.includes(compactQ)) ||
-        dusunName.includes(q) ||
         r.nama.toLowerCase().includes(q) ||
         r.alamat.toLowerCase().includes(q)
       );
@@ -512,9 +518,7 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
           </button>
         </div>
         <div className="mt-2.5 max-h-[60dvh] divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200">
-          {jumpFilteredRows.map((item) => {
-            const itemDusun = getDusunFromCustomerCode(item.noMeter);
-            return (
+          {jumpFilteredRows.map((item) => (
               <button
                 key={item.sheetRowNumber}
                 type="button"
@@ -535,8 +539,7 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
                     {item.nama || '(Belum ada nama)'}
                   </p>
                   <p className="truncate text-[11px] text-slate-500">
-                    {item.noMeter}
-                    {itemDusun ? ` · ${itemDusun.name}` : ''} · {item.alamat || '-'}
+                    {item.noMeter} · {getAlamatDisplayLabel(item.alamat) || '-'}
                   </p>
                 </div>
                 <span
@@ -547,8 +550,7 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
                   {item.isRecorded ? `${item.meterAkhir} m³` : 'Belum'}
                 </span>
               </button>
-            );
-          })}
+          ))}
           {jumpFilteredRows.length === 0 && (
             <p className="p-4 text-center text-xs text-slate-500">
               Tidak ada pelanggan yang cocok.
@@ -651,16 +653,20 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
           <select
             value={dusunFilter}
             onChange={(e) => setDusunFilter(e.target.value)}
-            aria-label="Filter dusun"
-            className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 focus:border-blue-600 focus:outline-none"
+            aria-label="Filter dusun atau alamat"
+            className="h-9 max-w-[190px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 focus:border-blue-600 focus:outline-none"
           >
-            <option value="all">Semua Dusun</option>
-            {DUSUN_FILTER_OPTIONS.map((d) => (
-              <option key={d.code} value={d.code}>
-                {d.label}
+            <option value="all">Semua Alamat</option>
+            {alamatFilterData.options.map((d) => (
+              <option key={d.key} value={d.key}>
+                {d.label} ({d.count})
               </option>
             ))}
-            {hasOtherDusunRows && <option value="other">Kode Lainnya</option>}
+            {alamatFilterData.emptyCount > 0 && (
+              <option value={EMPTY_ALAMAT_FILTER_KEY}>
+                Tanpa Alamat ({alamatFilterData.emptyCount})
+              </option>
+            )}
           </select>
         </div>
 
@@ -694,7 +700,6 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
         ) : (
           <div className="mt-3 space-y-2.5">
             {visibleCards.map((row) => {
-              const dusunInfo = getDusunFromCustomerCode(row.noMeter);
               return (
               <button
                 key={row.sheetRowNumber}
@@ -715,11 +720,6 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
                     <span className="font-mono-num text-xs font-bold text-blue-700">
                       {row.noMeter}
                     </span>
-                    {dusunInfo && (
-                      <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-800 border border-blue-200">
-                        {dusunInfo.name}
-                      </span>
-                    )}
                   </div>
                   <p className="truncate text-base font-extrabold uppercase tracking-tight text-slate-900">
                     {row.nama || row.noMeter}
@@ -882,11 +882,6 @@ export const FieldModePage: React.FC<FieldModePageProps> = ({
                 <span className="font-mono-num text-sm font-extrabold text-blue-700">
                   {currentRow.noMeter}
                 </span>
-                {getDusunFromCustomerCode(currentRow.noMeter)?.name && (
-                  <span className="rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-blue-800">
-                    {getDusunFromCustomerCode(currentRow.noMeter)?.name}
-                  </span>
-                )}
                 <span
                   className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
                     currentRow.status === 'Lunas'

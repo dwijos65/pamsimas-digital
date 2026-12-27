@@ -25,7 +25,6 @@ import {
   DEFAULT_TIER_TARIFF,
   formatNumber,
   formatRupiah,
-  getDusunFromCustomerCode,
   searchMeterCustomers,
   type SearchLookupMode,
 } from '../services/sheets';
@@ -699,11 +698,6 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
                               <span className="font-mono-num text-xs font-semibold text-blue-700">
                                 {item.noMeter}
                               </span>
-                              {getDusunFromCustomerCode(item.noMeter)?.name && (
-                                <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-800 border border-blue-200">
-                                  {getDusunFromCustomerCode(item.noMeter)?.name}
-                                </span>
-                              )}
                             </div>
                             <p className="truncate text-xs text-slate-500">
                               {item.alamat || 'Alamat belum diisi'}
@@ -910,11 +904,6 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
                     <span className="font-mono-num text-xs font-bold text-blue-700">
                       {item.noMeter}
                     </span>
-                    {getDusunFromCustomerCode(item.noMeter)?.name && (
-                      <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-800 border border-blue-200">
-                        {getDusunFromCustomerCode(item.noMeter)?.name}
-                      </span>
-                    )}
                   </div>
                   <p className="mt-0.5 text-sm text-slate-600">
                     {item.alamat || 'Alamat belum diisi'}
@@ -959,11 +948,6 @@ export const CustomerBillPage: React.FC<CustomerBillPageProps> = ({
                 <span className="font-mono-num font-bold text-blue-800">
                   {billResult.noMeter}
                 </span>
-                {getDusunFromCustomerCode(billResult.noMeter)?.name && (
-                  <span className="rounded bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-800 border border-blue-200">
-                    {getDusunFromCustomerCode(billResult.noMeter)?.name}
-                  </span>
-                )}
                 <span aria-hidden="true">·</span>
                 <span>Periode: {billResult.periode || 'Bulan Berjalan'}</span>
               </div>

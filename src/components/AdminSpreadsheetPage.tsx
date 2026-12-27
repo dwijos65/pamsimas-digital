@@ -42,6 +42,7 @@ import type {
   SandboxDataset,
 } from '../types/meter';
 import {
+  buildAlamatFilterOptions,
   computeMeterRow,
   create400CustomerWorkbook,
   createTTM400Spreadsheet,
@@ -50,17 +51,18 @@ import {
   DEFAULT_FINE_CONFIG,
   DEFAULT_TIER_TARIFF,
   downloadCustomerTemplateExcel,
-  DUSUN_FILTER_OPTIONS,
+  EMPTY_ALAMAT_FILTER_KEY,
   exportRowsToExcel,
   formatIndonesianDate,
   formatNumber,
   formatRupiah,
   formatThousandInput,
+  getAlamatDisplayLabel,
   getCurrentIndonesianPeriode,
-  getDusunFromCustomerCode,
   getFineTargetMonthInfo,
   getSpreadsheetMetadata,
   isFineEffectiveOnDate,
+  normalizeAlamatKey,
   normalizeCustomerCodeKey,
   parseExcelFileToImportResult,
   parseThousandInput,
@@ -506,10 +508,18 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     return dups;
   }, [rows]);
 
-  const hasOtherDusunRows = useMemo(
-    () => rows.some((r) => !getDusunFromCustomerCode(r.noMeter)),
-    [rows]
-  );
+  const alamatFilterData = useMemo(() => buildAlamatFilterOptions(rows), [rows]);
+
+  useEffect(() => {
+    if (dusunFilter === 'all') return;
+    if (dusunFilter === EMPTY_ALAMAT_FILTER_KEY) {
+      if (alamatFilterData.emptyCount === 0) setDusunFilter('all');
+      return;
+    }
+    if (!alamatFilterData.options.some((o) => o.key === dusunFilter)) {
+      setDusunFilter('all');
+    }
+  }, [alamatFilterData, dusunFilter]);
 
   // Filtered rows
   const filteredRows = useMemo(() => {
@@ -522,21 +532,19 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
       if (filterMode === 'paid' && row.status !== 'Lunas') return false;
       if (filterMode === 'error' && !row.hasError) return false;
 
-      const dusunInfo = getDusunFromCustomerCode(row.noMeter);
-      if (dusunFilter === 'other') {
-        if (dusunInfo) return false;
+      const addrKey = normalizeAlamatKey(row.alamat);
+      if (dusunFilter === EMPTY_ALAMAT_FILTER_KEY) {
+        if (addrKey) return false;
       } else if (dusunFilter !== 'all') {
-        if (dusunInfo?.code !== dusunFilter) return false;
+        if (addrKey !== dusunFilter) return false;
       }
 
       if (!q) return true;
       const lowerNo = row.noMeter.toLowerCase();
       const compactNo = lowerNo.replace(/[\s.\-_]/g, '');
-      const dusunName = (dusunInfo?.name || '').toLowerCase();
       return (
         lowerNo.includes(q) ||
         (compactQ !== '' && compactNo.includes(compactQ)) ||
-        dusunName.includes(q) ||
         row.nama.toLowerCase().includes(q) ||
         row.noWa.toLowerCase().includes(q) ||
         row.alamat.toLowerCase().includes(q)
@@ -657,7 +665,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
     const standMeter = Math.floor(parsedStand);
     const noWa = newCustWa.trim();
     const alamat = newCustAlamat.trim();
-    const dusunLabel = getDusunFromCustomerCode(noMeter)?.name;
+    const dusunLabel = getAlamatDisplayLabel(alamat);
     const dusunSuffix = dusunLabel ? ` · ${dusunLabel}` : '';
 
     if (!workbook) {
@@ -1849,7 +1857,6 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
               />
               {(() => {
                 const trimmedCode = newCustNoMeter.trim();
-                const detected = getDusunFromCustomerCode(trimmedCode);
                 const dup = trimmedCode
                   ? rows.find(
                       (r) =>
@@ -1864,16 +1871,9 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                     </p>
                   );
                 }
-                if (detected) {
-                  return (
-                    <p className="mt-1 text-[11px] font-semibold text-blue-700">
-                      Dusun otomatis: {detected.name} (Kode {detected.code})
-                    </p>
-                  );
-                }
                 return (
                   <p className="mt-1 text-[11px] text-slate-500">
-                    A = Plesungan Raya · B = Bonorejo · C = Plesungan · D = Malangrejo
+                    Masukkan nomor pelanggan sesuai buku manual. Harus unik.
                   </p>
                 );
               })()}
@@ -3282,16 +3282,20 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                 setDusunFilter(e.target.value);
                 setCurrentPage(1);
               }}
-              aria-label="Filter berdasarkan dusun"
-              className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 focus:border-blue-600 focus:outline-none"
+              aria-label="Filter berdasarkan alamat"
+              className="h-9 max-w-[210px] rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 focus:border-blue-600 focus:outline-none"
             >
-              <option value="all">Semua Dusun</option>
-              {DUSUN_FILTER_OPTIONS.map((d) => (
-                <option key={d.code} value={d.code}>
-                  {d.label}
+              <option value="all">Semua Alamat</option>
+              {alamatFilterData.options.map((d) => (
+                <option key={d.key} value={d.key}>
+                  {d.label} ({d.count})
                 </option>
               ))}
-              {hasOtherDusunRows && <option value="other">Kode Lainnya</option>}
+              {alamatFilterData.emptyCount > 0 && (
+                <option value={EMPTY_ALAMAT_FILTER_KEY}>
+                  Tanpa Alamat ({alamatFilterData.emptyCount})
+                </option>
+              )}
             </select>
 
             <div className="flex w-full flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1 sm:w-auto">
@@ -3710,7 +3714,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
           ) : tableViewMode === 'simple' ? (
             <div className="space-y-3 p-3 sm:p-4">
               {visibleRows.map((row) => {
-                const dusunInfo = getDusunFromCustomerCode(row.noMeter);
+                const alamatLabel = getAlamatDisplayLabel(row.alamat);
                 const isDupCode = duplicateNoMeterKeys.has(normalizeCustomerCodeKey(row.noMeter));
                 return (
                 <article
@@ -3728,9 +3732,9 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                         <span className="font-mono-num text-xs font-bold text-blue-700">
                           {row.noMeter}
                         </span>
-                        {dusunInfo && (
+                        {alamatLabel && (
                           <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[11px] font-semibold text-blue-800 border border-blue-200">
-                            {dusunInfo.name}
+                            {alamatLabel}
                           </span>
                         )}
                         {isDupCode && (
@@ -3942,7 +3946,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                     : rIdx % 2 === 0
                     ? 'bg-white'
                     : 'bg-slate-50/50';
-                  const rowDusun = getDusunFromCustomerCode(row.noMeter);
+                  const rowAlamat = getAlamatDisplayLabel(row.alamat);
                   const isDupCode =
                     !row.noMeter.trim() ||
                     duplicateNoMeterKeys.has(normalizeCustomerCodeKey(row.noMeter));
@@ -3976,9 +3980,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                               ? 'Nomor pelanggan tidak boleh kosong'
                               : isDupCode
                               ? 'Nomor pelanggan duplikat! Harus unik.'
-                              : rowDusun
-                              ? `Dusun ${rowDusun.name}`
-                              : undefined
+                              : rowAlamat || undefined
                           }
                           data-grid-row={rIdx}
                           data-grid-col={1}
@@ -3993,7 +3995,7 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                       </td>
 
                       <td className="border border-slate-300 bg-slate-50/70 px-2.5 py-1 text-xs font-medium text-slate-700 whitespace-nowrap">
-                        {rowDusun ? rowDusun.name : <span className="text-slate-400">-</span>}
+                        {rowAlamat || <span className="text-slate-400">-</span>}
                       </td>
 
                       <td className="border border-slate-300 p-0">
@@ -4431,8 +4433,8 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                   </h2>
                   <p className="text-xs text-slate-500">
                     {editingDraft.noMeter}
-                    {getDusunFromCustomerCode(editingDraft.noMeter)?.name
-                      ? ` · ${getDusunFromCustomerCode(editingDraft.noMeter)?.name}`
+                    {getAlamatDisplayLabel(editingDraft.alamat)
+                      ? ` · ${getAlamatDisplayLabel(editingDraft.alamat)}`
                       : ''}{' '}
                     · {editingDraft.periode}
                   </p>
@@ -4511,14 +4513,6 @@ export const AdminSpreadsheetPage: React.FC<AdminSpreadsheetPageProps> = ({
                         }}
                         className="font-mono-num mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-900 focus:border-blue-600 focus:outline-none"
                       />
-                      {(() => {
-                        const d = getDusunFromCustomerCode(editingDraft.noMeter);
-                        return d ? (
-                          <p className="mt-1 text-[11px] font-semibold text-blue-700">
-                            Dusun: {d.name} (Kode {d.code})
-                          </p>
-                        ) : null;
-                      })()}
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-700">
