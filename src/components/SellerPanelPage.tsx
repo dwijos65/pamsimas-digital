@@ -19,6 +19,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Settings,
   ShieldAlert,
   ShieldCheck,
   ShieldOff,
@@ -87,6 +88,7 @@ import {
 import { ConfirmModal } from './ConfirmModal';
 
 type SellerFilterTab = 'all' | 'active' | 'trial' | 'rental' | 'expired' | 'unused' | 'disabled';
+type SellerPanelTab = 'buyers' | 'issue' | 'settings';
 
 interface SellerPanelPageProps {
   firebaseUser: FirebaseUser | null;
@@ -179,6 +181,9 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
     targetSlug: string;
   } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Main Seller Panel tab navigation (3 separated menus)
+  const [activeTab, setActiveTab] = useState<SellerPanelTab>('buyers');
 
   // Filter & search
   const [filterTab, setFilterTab] = useState<SellerFilterTab>('all');
@@ -1203,34 +1208,49 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
       : TARGET_VERCEL_DOMAIN;
   const consoleLinks = getFirebaseConsoleLinks(FIREBASE_PROJECT_ID);
 
+  const handleSelectPanelTab = (tab: SellerPanelTab) => {
+    setActiveTab(tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const panelTabs: Array<{
+    id: SellerPanelTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { id: 'buyers', label: 'Pembeli', icon: Users },
+    { id: 'issue', label: 'Buat Kode', icon: KeyRound },
+    { id: 'settings', label: 'Pengaturan', icon: Settings },
+  ];
+
   return (
     <div className="min-h-screen bg-[#f4f6fa] text-slate-900">
       {/* Clean Sticky Header */}
       <header className="ft-header sticky top-0 z-30">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:flex-nowrap sm:px-6">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2.5 px-4 py-2.5 sm:gap-4 sm:px-6 sm:py-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <img
               src="/assets/aistudio/IMG-20261217-WA6330_687e64de.jpg"
               alt="Ikon PAMSIMAS Digital"
               className="h-9 w-9 shrink-0 rounded-xl object-cover object-top ring-1 ring-slate-200/80"
             />
             <div className="min-w-0">
-              <h1 className="text-base font-extrabold tracking-tight text-slate-900 truncate sm:text-lg">
+              <h1 className="text-sm font-extrabold tracking-tight text-slate-900 truncate sm:text-lg">
                 Panel Penjual · PAMSIMAS Digital
               </h1>
-              <p className="text-xs text-slate-500 truncate">
+              <p className="text-[11px] sm:text-xs text-slate-500 truncate">
                 {firebaseUser?.email}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => void loadDashboard()}
               disabled={isLoadingData}
               aria-label="Muat Ulang"
-              className="ft-btn-press inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              className="ft-btn-press inline-flex h-9 w-9 sm:w-auto items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white sm:px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${isLoadingData ? 'animate-spin' : ''}`}
@@ -1242,7 +1262,7 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
               <button
                 type="button"
                 onClick={onExitPanel}
-                className="ft-btn-press inline-flex h-9 items-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="ft-btn-press hidden sm:inline-flex h-9 items-center rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
               >
                 Portal Utama
               </button>
@@ -1251,18 +1271,82 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
             <button
               type="button"
               onClick={handleSellerSignOut}
-              className="ft-btn-press inline-flex h-9 items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3 text-xs font-semibold text-red-700 hover:bg-red-50 whitespace-nowrap"
+              aria-label="Keluar dari Panel Penjual"
+              className="ft-btn-press inline-flex h-9 items-center gap-1.5 rounded-xl border border-red-200 bg-white px-2.5 sm:px-3 text-xs font-semibold text-red-700 hover:bg-red-50 whitespace-nowrap"
             >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>Keluar dari Panel Penjual</span>
+              <LogOut className="h-3.5 w-3.5 shrink-0" />
+              <span className="sm:hidden">Keluar</span>
+              <span className="hidden sm:inline">Keluar dari Panel Penjual</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
-        {/* Metric Strip */}
-        <div className="ft-metric-strip grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
+      <main className="mx-auto max-w-6xl px-4 pt-4 pb-24 sm:px-6 sm:py-8">
+        {/* Desktop 3-Menu Switcher (Mobile uses fixed bottom nav) */}
+        <div
+          role="tablist"
+          aria-label="Menu Panel Penjual"
+          className="mb-6 hidden sm:inline-flex items-center gap-1 rounded-xl border border-slate-200/80 bg-white p-1 shadow-2xs"
+        >
+          {panelTabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => handleSelectPanelTab(tab.id)}
+                className={`inline-flex h-9 items-center gap-2 rounded-lg px-4 text-xs font-bold transition-colors whitespace-nowrap ${
+                  isActive
+                    ? 'bg-blue-700 text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span>{tab.label}</span>
+                {tab.id === 'buyers' && metrics.expiredCount > 0 && (
+                  <span
+                    className={`font-mono-num text-[11px] font-bold ${
+                      isActive ? 'text-blue-100' : 'text-red-700'
+                    }`}
+                  >
+                    ({metrics.expiredCount})
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Mobile Section Heading */}
+        <div className="mb-3.5 flex items-center justify-between gap-2 sm:hidden">
+          <h2 className="text-base font-extrabold tracking-tight text-slate-900">
+            {activeTab === 'buyers'
+              ? 'Daftar Pembeli'
+              : activeTab === 'issue'
+              ? 'Buat Kode Aktivasi'
+              : 'Pengaturan Penjual'}
+          </h2>
+          {activeTab === 'buyers' && (
+            <span className="font-mono-num text-xs font-semibold text-slate-500">
+              {metrics.activeCount} aktif · {metrics.total} total
+            </span>
+          )}
+          {activeTab === 'issue' && (
+            <span className="font-mono-num text-xs font-semibold text-slate-500">
+              {metrics.unusedCount} menunggu
+            </span>
+          )}
+        </div>
+
+        {/* TAB 1: PEMBELI (Ringkasan Lisensi + Daftar Pembeli) */}
+        {activeTab === 'buyers' && (
+          <>
+            {/* Metric Strip */}
+            <div className="ft-metric-strip grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
           <div className="bg-white p-4">
             <p className="text-xs font-medium text-slate-500">Total Lisensi</p>
             <p className="font-mono-num mt-1 text-2xl font-bold text-slate-900">
@@ -1299,431 +1383,10 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
               {metrics.unusedCount}
             </p>
           </div>
-        </div>
-
-        {/* Ruang Kerja Uji Fitur Penjual (Mode Bendahara) */}
-        {onOpenSellerWorkspace && (
-          <section className="mt-6 ft-card p-5 sm:p-6">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-start gap-3.5 min-w-0">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200/80">
-                  <Wallet className="h-5 w-5" />
-                </div>
-                <div className="min-w-0">
-                  <h2 className="text-base font-bold tracking-tight text-slate-900">
-                    Ruang Kerja Uji Fitur (Mode Bendahara)
-                  </h2>
-                  <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
-                    Buka ruang kerja pribadi khusus Penjual untuk cek kelengkapan fitur <strong className="text-slate-700">Bendahara</strong> (Buku Kas, kwitansi, sinkron tagihan lunas), <strong className="text-slate-700">Catat Meter</strong>, dan <strong className="text-slate-700">Admin Excel</strong> tanpa mengganggu data pembeli.
-                  </p>
-                  <p className="mt-1.5 text-[11px] font-semibold text-emerald-700">
-                    {sellerWorkspace
-                      ? `Siap dibuka · ${sellerWorkspace.name}${
-                          sellerWorkspace.activePeriode
-                            ? ` · Periode ${sellerWorkspace.activePeriode}`
-                            : ''
-                        }`
-                      : 'Terpisah dari daftar lisensi pembeli'}
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => void handleOpenMyBendaharaWorkspace()}
-                disabled={isOpeningWorkspace}
-                className="ft-btn-press inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-60 whitespace-nowrap"
-              >
-                <Wallet className="h-4 w-4 shrink-0" />
-                <span>
-                  {isOpeningWorkspace
-                    ? 'Menyiapkan...'
-                    : sellerWorkspace
-                    ? 'Buka Ruang Kerja Bendahara'
-                    : 'Buat Ruang Kerja Bendahara'}
-                </span>
-              </button>
             </div>
 
-            {workspaceError && (
-              <div
-                role="alert"
-                className="mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800"
-              >
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span className="min-w-0 break-words">{workspaceError}</span>
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* Form Buat Kode Aktivasi Baru */}
-        <section className="mt-6 ft-card p-5 sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-bold tracking-tight text-slate-900 sm:text-lg">
-                Terbitkan Kode Aktivasi Pembeli Baru
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Kode berlaku sekali pakai, otomatis mengunci nama RW/Desa pembeli, dan dapat dinonaktifkan kapan saja.
-              </p>
-            </div>
-          </div>
-
-          <form onSubmit={handleIssueSubmit} className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
-            <div className="lg:col-span-5">
-              <label
-                htmlFor="seller-village-name"
-                className="block text-xs font-semibold text-slate-700"
-              >
-                Nama RW / Desa Pembeli (Wajib)
-              </label>
-              <input
-                id="seller-village-name"
-                type="text"
-                value={villageName}
-                onChange={(e) => setVillageName(e.target.value)}
-                maxLength={VILLAGE_NAME_MAX}
-                placeholder="Contoh: PAMSIMAS RW 05 Sukamaju"
-                required
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
-              />
-              <p className="mt-1 text-[11px] text-slate-500">
-                Link aktivasi pembeli muncul otomatis setelah kode dibuat. Link pelanggan baru aktif setelah Admin menekan Bagikan ke Pelanggan.
-              </p>
-            </div>
-
-            <div className="lg:col-span-3">
-              <label
-                htmlFor="seller-custom-code"
-                className="block text-xs font-semibold text-slate-700"
-              >
-                Kode Aktivasi (Opsional)
-              </label>
-              <div className="mt-1.5 flex gap-1.5">
-                <input
-                  id="seller-custom-code"
-                  type="text"
-                  value={customCode}
-                  onChange={(e) => setCustomCode(normalizeActivationCode(e.target.value))}
-                  maxLength={CODE_KEY_MAX}
-                  placeholder="Otomatis jika kosong"
-                  className="font-mono-num h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-xs font-bold uppercase text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCustomCode(generateActivationCode(villageName || 'PAMSIMAS'))
-                  }
-                  title="Buat kode acak"
-                  className="inline-flex h-10 shrink-0 items-center rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  Acak
-                </button>
-              </div>
-            </div>
-
-            <div className="lg:col-span-4">
-              <label
-                htmlFor="seller-buyer-note"
-                className="block text-xs font-semibold text-slate-700"
-              >
-                Catatan / No WA Pembeli (Privat Penjual)
-              </label>
-              <div className="mt-1.5 flex gap-2">
-                <input
-                  id="seller-buyer-note"
-                  type="text"
-                  value={sellerNote}
-                  onChange={(e) => setSellerNote(e.target.value)}
-                  maxLength={SELLER_NOTE_MAX}
-                  placeholder="Mis. Pak Slamet 0812xxx · Lunas"
-                  className="h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={isIssuing}
-                  className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg bg-blue-700 px-4 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>{isIssuing ? 'Membuat...' : 'Buat Kode'}</span>
-                </button>
-              </div>
-            </div>
-          </form>
-
-          {issueError && (
-            <div
-              role="alert"
-              className="mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800"
-            >
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span className="min-w-0 break-words">{issueError}</span>
-            </div>
-          )}
-
-          {newlyIssued && (() => {
-            const activationUrl = `${shareableBaseUrl}?aktivasi=${encodeURIComponent(
-              newlyIssued.code
-            )}`;
-            return (
-              <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-3">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <p className="flex items-center gap-1.5 text-sm font-bold text-emerald-900">
-                      <CheckCircle2 className="h-4 w-4 text-emerald-700" />
-                      <span>Kode &amp; Link Pembeli Siap Dikirim</span>
-                    </p>
-                    <p className="mt-1 text-xs text-emerald-900">
-                      Wilayah: <span className="font-semibold">{newlyIssued.boundVillageName}</span>{' '}
-                      <span aria-hidden="true">·</span> Kode:{' '}
-                      <span className="font-mono-num font-extrabold">{newlyIssued.code}</span>
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleCopyText('new-code', newlyIssued.code)}
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
-                    >
-                      {copiedId === 'new-code' ? (
-                        <Check className="h-3.5 w-3.5" />
-                      ) : (
-                        <Copy className="h-3.5 w-3.5" />
-                      )}
-                      <span>{copiedId === 'new-code' ? 'Kode Disalin' : 'Salin Kode'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleCopyText(
-                          'new-wa',
-                          buildWhatsappTemplate(
-                            newlyIssued.code,
-                            newlyIssued.boundVillageName
-                          )
-                        )
-                      }
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 text-xs font-bold text-white hover:bg-emerald-800"
-                    >
-                      {copiedId === 'new-wa' ? (
-                        <Check className="h-3.5 w-3.5" />
-                      ) : (
-                        <Copy className="h-3.5 w-3.5" />
-                      )}
-                      <span>
-                        {copiedId === 'new-wa'
-                          ? 'Pesan WA Disalin'
-                          : 'Salin Pesan Panduan WA'}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-2 border-t border-emerald-200/80 pt-3 sm:grid-cols-2">
-                  <div className="rounded-lg border border-emerald-200 bg-white px-3 py-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold text-slate-700">
-                        Link Aktivasi Pembeli (sekali pakai)
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleCopyText('new-act-url', activationUrl)}
-                        className="text-[11px] font-bold text-blue-700 hover:underline whitespace-nowrap"
-                      >
-                        {copiedId === 'new-act-url' ? 'Disalin' : 'Salin Link'}
-                      </button>
-                    </div>
-                    <p className="mt-0.5 font-mono-num text-[11px] text-slate-600 break-all">
-                      {activationUrl}
-                    </p>
-                  </div>
-
-                  <div className="rounded-lg border border-emerald-200 bg-white px-3 py-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold text-slate-700">
-                        Link Login Admin &amp; Bendahara
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleCopyText('new-staff-url', sharedStaffLoginUrl)}
-                        className="text-[11px] font-bold text-blue-700 hover:underline whitespace-nowrap"
-                      >
-                        {copiedId === 'new-staff-url' ? 'Disalin' : 'Salin Link'}
-                      </button>
-                    </div>
-                    <p className="mt-0.5 font-mono-num text-[11px] text-slate-600 break-all">
-                      {sharedStaffLoginUrl}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            );
-          })()}
-        </section>
-
-        {/* Kontak Penjual & Pengaturan Harga Paket Sewa / Permanen */}
-        <section className="mt-6 ft-card p-5 sm:p-6">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div className="flex items-start gap-3 min-w-0">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200/80">
-                <MessageCircle className="h-5 w-5" />
-              </div>
-              <div className="min-w-0">
-                <h2 className="text-sm font-bold text-slate-900 sm:text-base">
-                  Kontak Penjual &amp; Harga Paket (Sewa / Permanen)
-                </h2>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  Atur nomor WhatsApp dan harga tiap paket (1 Bulan, 3 Bulan, 6 Bulan, Permanen). Otomatis tampil pada layar terkunci &amp; pengingat H-7 pembeli.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <form onSubmit={handleSaveSellerContact} className="mt-4 space-y-5">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-              <div className="sm:col-span-5">
-                <label
-                  htmlFor="seller-contact-name"
-                  className="block text-xs font-semibold text-slate-700"
-                >
-                  Nama Penjual / Admin
-                </label>
-                <input
-                  id="seller-contact-name"
-                  type="text"
-                  value={contactSellerName}
-                  onChange={(e) => setContactSellerName(e.target.value)}
-                  maxLength={SELLER_CONTACT_NAME_MAX}
-                  placeholder="Mis. Admin PAMSIMAS Digital"
-                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
-                />
-              </div>
-
-              <div className="sm:col-span-7">
-                <label
-                  htmlFor="seller-contact-wa"
-                  className="block text-xs font-semibold text-slate-700"
-                >
-                  Nomor WhatsApp Penjual
-                </label>
-                <input
-                  id="seller-contact-wa"
-                  type="tel"
-                  value={contactSellerWa}
-                  onChange={(e) => setContactSellerWa(e.target.value)}
-                  maxLength={SELLER_CONTACT_WA_MAX}
-                  placeholder="Contoh: 081234567890"
-                  className="font-mono-num mt-1 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="border-t border-slate-100 pt-4">
-              <p className="text-xs font-bold text-slate-800">
-                Daftar Harga Paket Langganan
-              </p>
-              <p className="mt-0.5 text-[11px] text-slate-500">
-                Kosongkan atau isi 0 jika ingin menampilkan &ldquo;Hubungi penjual&rdquo;. Matikan centang jika paket tidak ditawarkan.
-              </p>
-
-              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                {SUBSCRIPTION_PLANS.map((plan) => {
-                  const cfg = planPricing[plan.key];
-                  return (
-                    <div
-                      key={plan.key}
-                      className={`rounded-xl border p-3.5 transition-colors ${
-                        cfg.enabled
-                          ? 'border-slate-200 bg-slate-50/60'
-                          : 'border-slate-200 bg-slate-100/70 opacity-70'
-                      }`}
-                    >
-                      <label className="flex items-center justify-between gap-2 cursor-pointer">
-                        <span className="text-xs font-bold text-slate-900">
-                          {plan.label}
-                        </span>
-                        <input
-                          type="checkbox"
-                          checked={cfg.enabled}
-                          onChange={(e) =>
-                            handleTogglePlanEnabled(plan.key, e.target.checked)
-                          }
-                          className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
-                        />
-                      </label>
-                      <p className="mt-0.5 text-[11px] text-slate-500">
-                        {plan.description}
-                      </p>
-                      <div className="mt-2.5">
-                        <label
-                          htmlFor={`plan-price-${plan.key}`}
-                          className="sr-only"
-                        >
-                          Harga {plan.label}
-                        </label>
-                        <div className="relative">
-                          <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500">
-                            Rp
-                          </span>
-                          <input
-                            id={`plan-price-${plan.key}`}
-                            type="text"
-                            inputMode="numeric"
-                            value={cfg.priceRp > 0 ? String(cfg.priceRp) : ''}
-                            onChange={(e) =>
-                              handleUpdatePlanPrice(plan.key, e.target.value)
-                            }
-                            disabled={!cfg.enabled}
-                            placeholder="0"
-                            className="font-mono-num h-9 w-full rounded-lg border border-slate-300 bg-white pl-8 pr-2.5 text-sm font-semibold text-slate-900 focus:border-blue-600 focus:outline-none disabled:bg-slate-100"
-                          />
-                        </div>
-                        <p className="mt-1 text-[11px] font-medium text-emerald-700">
-                          {cfg.enabled
-                            ? formatRupiahPrice(cfg.priceRp)
-                            : 'Tidak ditampilkan'}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0">
-                {contactNotice && (
-                  <p
-                    role="status"
-                    className={`text-xs font-medium ${
-                      contactNotice.type === 'success'
-                        ? 'text-emerald-800'
-                        : 'text-red-700'
-                    }`}
-                  >
-                    {contactNotice.text}
-                  </p>
-                )}
-              </div>
-              <button
-                type="submit"
-                disabled={isSavingContact}
-                className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-60 whitespace-nowrap"
-              >
-                <Check className="h-4 w-4 shrink-0" />
-                <span>
-                  {isSavingContact ? 'Menyimpan...' : 'Simpan Kontak & Harga Paket'}
-                </span>
-              </button>
-            </div>
-          </form>
-        </section>
-
-        {/* Daftar Pembeli & Kode Aktivasi */}
-        <section className="mt-6 ft-card overflow-hidden">
+            {/* Daftar Pembeli & Kode Aktivasi */}
+            <section className="mt-5 sm:mt-6 ft-card overflow-hidden">
           <div className="flex flex-col gap-3 border-b border-slate-100 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
             <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
               {(
@@ -1815,9 +1478,19 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
               </p>
               <p className="mt-1 text-xs text-slate-500">
                 {combinedItems.length === 0
-                  ? 'Isi nama RW atau Desa pembeli pada formulir di atas untuk menerbitkan kode pertama.'
+                  ? 'Buka menu Buat Kode untuk menerbitkan kode aktivasi pembeli pertama.'
                   : 'Coba ubah filter status atau kata kunci pencarian.'}
               </p>
+              {combinedItems.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleSelectPanelTab('issue')}
+                  className="mt-4 inline-flex h-10 items-center gap-1.5 rounded-xl bg-blue-700 px-4 text-xs font-bold text-white hover:bg-blue-800"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Buat Kode Pertama</span>
+                </button>
+              )}
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
@@ -2062,15 +1735,456 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
           )}
         </section>
 
-        <div className="mt-4 flex items-center gap-2 text-xs text-slate-500">
-          <ShieldAlert className="h-4 w-4 shrink-0 text-slate-400" />
-          <span>
-            Penonaktifan langsung memblokir penulisan data ruang kerja pembeli dan menutup akses tagihan warga untuk desa terkait.
-          </span>
-        </div>
+            <div className="mt-4 flex items-center gap-2 text-xs text-slate-500">
+              <ShieldAlert className="h-4 w-4 shrink-0 text-slate-400" />
+              <span>
+                Penonaktifan langsung memblokir penulisan data ruang kerja pembeli dan menutup akses tagihan warga untuk desa terkait.
+              </span>
+            </div>
+          </>
+        )}
 
-        {/* Panduan Setup Domain Vercel & Pindah Akun Firebase (Khusus Penjual) */}
-        <section className="mt-6 ft-card overflow-hidden">
+        {/* TAB 2: BUAT KODE (Terbitkan Kode Aktivasi Pembeli Baru) */}
+        {activeTab === 'issue' && (
+          <section className="ft-card p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold tracking-tight text-slate-900 sm:text-lg">
+                  Terbitkan Kode Aktivasi Pembeli Baru
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Kode berlaku sekali pakai, otomatis mengunci nama RW/Desa pembeli, dan dapat dinonaktifkan kapan saja.
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleIssueSubmit} className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
+              <div className="lg:col-span-5">
+                <label
+                  htmlFor="seller-village-name"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Nama RW / Desa Pembeli (Wajib)
+                </label>
+                <input
+                  id="seller-village-name"
+                  type="text"
+                  value={villageName}
+                  onChange={(e) => setVillageName(e.target.value)}
+                  maxLength={VILLAGE_NAME_MAX}
+                  placeholder="Contoh: PAMSIMAS RW 05 Sukamaju"
+                  required
+                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Link aktivasi pembeli muncul otomatis setelah kode dibuat. Link pelanggan baru aktif setelah Admin menekan Bagikan ke Pelanggan.
+                </p>
+              </div>
+
+              <div className="lg:col-span-3">
+                <label
+                  htmlFor="seller-custom-code"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Kode Aktivasi (Opsional)
+                </label>
+                <div className="mt-1.5 flex gap-1.5">
+                  <input
+                    id="seller-custom-code"
+                    type="text"
+                    value={customCode}
+                    onChange={(e) => setCustomCode(normalizeActivationCode(e.target.value))}
+                    maxLength={CODE_KEY_MAX}
+                    placeholder="Otomatis jika kosong"
+                    className="font-mono-num h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-xs font-bold uppercase text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCustomCode(generateActivationCode(villageName || 'PAMSIMAS'))
+                    }
+                    title="Buat kode acak"
+                    className="inline-flex h-10 shrink-0 items-center rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Acak
+                  </button>
+                </div>
+              </div>
+
+              <div className="lg:col-span-4">
+                <label
+                  htmlFor="seller-buyer-note"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Catatan / No WA Pembeli (Privat Penjual)
+                </label>
+                <div className="mt-1.5 flex gap-2">
+                  <input
+                    id="seller-buyer-note"
+                    type="text"
+                    value={sellerNote}
+                    onChange={(e) => setSellerNote(e.target.value)}
+                    maxLength={SELLER_NOTE_MAX}
+                    placeholder="Mis. Pak Slamet 0812xxx · Lunas"
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isIssuing}
+                    className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg bg-blue-700 px-4 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>{isIssuing ? 'Membuat...' : 'Buat Kode'}</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+
+            {issueError && (
+              <div
+                role="alert"
+                className="mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span className="min-w-0 break-words">{issueError}</span>
+              </div>
+            )}
+
+            {newlyIssued && (() => {
+              const activationUrl = `${shareableBaseUrl}?aktivasi=${encodeURIComponent(
+                newlyIssued.code
+              )}`;
+              return (
+                <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-3">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <p className="flex items-center gap-1.5 text-sm font-bold text-emerald-900">
+                        <CheckCircle2 className="h-4 w-4 text-emerald-700" />
+                        <span>Kode &amp; Link Pembeli Siap Dikirim</span>
+                      </p>
+                      <p className="mt-1 text-xs text-emerald-900">
+                        Wilayah: <span className="font-semibold">{newlyIssued.boundVillageName}</span>{' '}
+                        <span aria-hidden="true">·</span> Kode:{' '}
+                        <span className="font-mono-num font-extrabold">{newlyIssued.code}</span>
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText('new-code', newlyIssued.code)}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                      >
+                        {copiedId === 'new-code' ? (
+                          <Check className="h-3.5 w-3.5" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        <span>{copiedId === 'new-code' ? 'Kode Disalin' : 'Salin Kode'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyText(
+                            'new-wa',
+                            buildWhatsappTemplate(
+                              newlyIssued.code,
+                              newlyIssued.boundVillageName
+                            )
+                          )
+                        }
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 text-xs font-bold text-white hover:bg-emerald-800"
+                      >
+                        {copiedId === 'new-wa' ? (
+                          <Check className="h-3.5 w-3.5" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {copiedId === 'new-wa'
+                            ? 'Pesan WA Disalin'
+                            : 'Salin Pesan Panduan WA'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2 border-t border-emerald-200/80 pt-3 sm:grid-cols-2">
+                    <div className="rounded-lg border border-emerald-200 bg-white px-3 py-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-slate-700">
+                          Link Aktivasi Pembeli (sekali pakai)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText('new-act-url', activationUrl)}
+                          className="text-[11px] font-bold text-blue-700 hover:underline whitespace-nowrap"
+                        >
+                          {copiedId === 'new-act-url' ? 'Disalin' : 'Salin Link'}
+                        </button>
+                      </div>
+                      <p className="mt-0.5 font-mono-num text-[11px] text-slate-600 break-all">
+                        {activationUrl}
+                      </p>
+                    </div>
+
+                    <div className="rounded-lg border border-emerald-200 bg-white px-3 py-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-slate-700">
+                          Link Login Admin &amp; Bendahara
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText('new-staff-url', sharedStaffLoginUrl)}
+                          className="text-[11px] font-bold text-blue-700 hover:underline whitespace-nowrap"
+                        >
+                          {copiedId === 'new-staff-url' ? 'Disalin' : 'Salin Link'}
+                        </button>
+                      </div>
+                      <p className="mt-0.5 font-mono-num text-[11px] text-slate-600 break-all">
+                        {sharedStaffLoginUrl}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end border-t border-emerald-200/80 pt-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilterTab('unused');
+                        handleSelectPanelTab('buyers');
+                      }}
+                      className="text-xs font-bold text-emerald-900 hover:underline"
+                    >
+                      Lihat di Daftar Pembeli (Menunggu) →
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+          </section>
+        )}
+
+        {/* TAB 3: PENGATURAN (Kontak & Harga Paket, Ruang Kerja Uji Bendahara, Setup Domain) */}
+        {activeTab === 'settings' && (
+          <>
+            {/* Kontak Penjual & Pengaturan Harga Paket Sewa / Permanen */}
+            <section className="ft-card p-5 sm:p-6">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200/80">
+                    <MessageCircle className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-bold text-slate-900 sm:text-base">
+                      Kontak Penjual &amp; Harga Paket (Sewa / Permanen)
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Atur nomor WhatsApp dan harga tiap paket (1 Bulan, 3 Bulan, 6 Bulan, Permanen). Otomatis tampil pada layar terkunci &amp; pengingat H-7 pembeli.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <form onSubmit={handleSaveSellerContact} className="mt-4 space-y-5">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+                  <div className="sm:col-span-5">
+                    <label
+                      htmlFor="seller-contact-name"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      Nama Penjual / Admin
+                    </label>
+                    <input
+                      id="seller-contact-name"
+                      type="text"
+                      value={contactSellerName}
+                      onChange={(e) => setContactSellerName(e.target.value)}
+                      maxLength={SELLER_CONTACT_NAME_MAX}
+                      placeholder="Mis. Admin PAMSIMAS Digital"
+                      className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-7">
+                    <label
+                      htmlFor="seller-contact-wa"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      Nomor WhatsApp Penjual
+                    </label>
+                    <input
+                      id="seller-contact-wa"
+                      type="tel"
+                      value={contactSellerWa}
+                      onChange={(e) => setContactSellerWa(e.target.value)}
+                      maxLength={SELLER_CONTACT_WA_MAX}
+                      placeholder="Contoh: 081234567890"
+                      className="font-mono-num mt-1 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="border-t border-slate-100 pt-4">
+                  <p className="text-xs font-bold text-slate-800">
+                    Daftar Harga Paket Langganan
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">
+                    Kosongkan atau isi 0 jika ingin menampilkan &ldquo;Hubungi penjual&rdquo;. Matikan centang jika paket tidak ditawarkan.
+                  </p>
+
+                  <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    {SUBSCRIPTION_PLANS.map((plan) => {
+                      const cfg = planPricing[plan.key];
+                      return (
+                        <div
+                          key={plan.key}
+                          className={`rounded-xl border p-3.5 transition-colors ${
+                            cfg.enabled
+                              ? 'border-slate-200 bg-slate-50/60'
+                              : 'border-slate-200 bg-slate-100/70 opacity-70'
+                          }`}
+                        >
+                          <label className="flex items-center justify-between gap-2 cursor-pointer">
+                            <span className="text-xs font-bold text-slate-900">
+                              {plan.label}
+                            </span>
+                            <input
+                              type="checkbox"
+                              checked={cfg.enabled}
+                              onChange={(e) =>
+                                handleTogglePlanEnabled(plan.key, e.target.checked)
+                              }
+                              className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                            />
+                          </label>
+                          <p className="mt-0.5 text-[11px] text-slate-500">
+                            {plan.description}
+                          </p>
+                          <div className="mt-2.5">
+                            <label
+                              htmlFor={`plan-price-${plan.key}`}
+                              className="sr-only"
+                            >
+                              Harga {plan.label}
+                            </label>
+                            <div className="relative">
+                              <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500">
+                                Rp
+                              </span>
+                              <input
+                                id={`plan-price-${plan.key}`}
+                                type="text"
+                                inputMode="numeric"
+                                value={cfg.priceRp > 0 ? String(cfg.priceRp) : ''}
+                                onChange={(e) =>
+                                  handleUpdatePlanPrice(plan.key, e.target.value)
+                                }
+                                disabled={!cfg.enabled}
+                                placeholder="0"
+                                className="font-mono-num h-9 w-full rounded-lg border border-slate-300 bg-white pl-8 pr-2.5 text-sm font-semibold text-slate-900 focus:border-blue-600 focus:outline-none disabled:bg-slate-100"
+                              />
+                            </div>
+                            <p className="mt-1 text-[11px] font-medium text-emerald-700">
+                              {cfg.enabled
+                                ? formatRupiahPrice(cfg.priceRp)
+                                : 'Tidak ditampilkan'}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    {contactNotice && (
+                      <p
+                        role="status"
+                        className={`text-xs font-medium ${
+                          contactNotice.type === 'success'
+                            ? 'text-emerald-800'
+                            : 'text-red-700'
+                        }`}
+                      >
+                        {contactNotice.text}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={isSavingContact}
+                    className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <Check className="h-4 w-4 shrink-0" />
+                    <span>
+                      {isSavingContact ? 'Menyimpan...' : 'Simpan Kontak & Harga Paket'}
+                    </span>
+                  </button>
+                </div>
+              </form>
+            </section>
+
+            {/* Ruang Kerja Uji Fitur Penjual (Mode Bendahara) */}
+            {onOpenSellerWorkspace && (
+              <section className="mt-6 ft-card p-5 sm:p-6">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-start gap-3.5 min-w-0">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200/80">
+                      <Wallet className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <h2 className="text-base font-bold tracking-tight text-slate-900">
+                        Ruang Kerja Uji Fitur (Mode Bendahara)
+                      </h2>
+                      <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+                        Buka ruang kerja pribadi khusus Penjual untuk cek kelengkapan fitur <strong className="text-slate-700">Bendahara</strong> (Buku Kas, kwitansi, sinkron tagihan lunas), <strong className="text-slate-700">Catat Meter</strong>, dan <strong className="text-slate-700">Admin Excel</strong> tanpa mengganggu data pembeli.
+                      </p>
+                      <p className="mt-1.5 text-[11px] font-semibold text-emerald-700">
+                        {sellerWorkspace
+                          ? `Siap dibuka · ${sellerWorkspace.name}${
+                              sellerWorkspace.activePeriode
+                                ? ` · Periode ${sellerWorkspace.activePeriode}`
+                                : ''
+                            }`
+                          : 'Terpisah dari daftar lisensi pembeli'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenMyBendaharaWorkspace()}
+                    disabled={isOpeningWorkspace}
+                    className="ft-btn-press inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <Wallet className="h-4 w-4 shrink-0" />
+                    <span>
+                      {isOpeningWorkspace
+                        ? 'Menyiapkan...'
+                        : sellerWorkspace
+                        ? 'Buka Ruang Kerja Bendahara'
+                        : 'Buat Ruang Kerja Bendahara'}
+                    </span>
+                  </button>
+                </div>
+
+                {workspaceError && (
+                  <div
+                    role="alert"
+                    className="mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800"
+                  >
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span className="min-w-0 break-words">{workspaceError}</span>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* Panduan Setup Domain Vercel & Pindah Akun Firebase (Khusus Penjual) */}
+            <section className="mt-6 ft-card overflow-hidden">
           <button
             type="button"
             onClick={() => setShowDomainGuide((prev) => !prev)}
@@ -2239,7 +2353,52 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
             </div>
           )}
         </section>
+          </>
+        )}
       </main>
+
+      {/* Fixed 3-Button Bottom Navigation Bar (Mobile Only) */}
+      <nav
+        aria-label="Navigasi bawah panel penjual"
+        className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/90 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md shadow-[0_-4px_20px_rgba(15,23,42,0.05)] sm:hidden"
+      >
+        <div className="mx-auto grid max-w-lg grid-cols-3">
+          {panelTabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => handleSelectPanelTab(tab.id)}
+                aria-current={isActive ? 'page' : undefined}
+                className={`relative flex min-h-[58px] flex-col items-center justify-center gap-1 px-1 py-2 transition-colors active:bg-slate-50 ${
+                  isActive ? 'text-blue-700' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`absolute top-0 h-0.5 w-10 rounded-b-full transition-opacity ${
+                    isActive ? 'bg-blue-700 opacity-100' : 'opacity-0'
+                  }`}
+                />
+                <Icon
+                  className={`h-5 w-5 shrink-0 ${
+                    isActive ? 'stroke-[2.3]' : 'stroke-[1.8]'
+                  }`}
+                />
+                <span
+                  className={`truncate text-[11px] leading-none ${
+                    isActive ? 'font-bold' : 'font-semibold'
+                  }`}
+                >
+                  {tab.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
       <ConfirmModal
         isOpen={Boolean(confirmAction)}
