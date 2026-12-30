@@ -802,18 +802,22 @@ export async function extendTenantTrialDays(params: {
   code: string;
   tenant: TenantProfile;
   extraDays?: number;
+  resetStartToNow?: boolean;
 }): Promise<number> {
-  const { code, tenant, extraDays = FREE_TRIAL_DAYS } = params;
+  const { code, tenant, extraDays = FREE_TRIAL_DAYS, resetStartToNow = false } = params;
   const now = Date.now();
-  const baseMs = Math.max(
-    now,
-    typeof tenant.trialEndsAtMs === 'number' ? tenant.trialEndsAtMs : 0
-  );
+  const baseMs = resetStartToNow
+    ? now
+    : Math.max(
+        now,
+        typeof tenant.trialEndsAtMs === 'number' ? tenant.trialEndsAtMs : 0
+      );
   const nextEndsAtMs = baseMs + extraDays * MS_PER_DAY;
-  const startedAtMs =
-    typeof tenant.trialStartedAtMs === 'number' && tenant.trialStartedAtMs > 0
-      ? tenant.trialStartedAtMs
-      : now;
+  const startedAtMs = resetStartToNow
+    ? now
+    : typeof tenant.trialStartedAtMs === 'number' && tenant.trialStartedAtMs > 0
+    ? tenant.trialStartedAtMs
+    : now;
 
   const batch = writeBatch(db);
   batch.update(doc(db, 'activationCodes', code), {

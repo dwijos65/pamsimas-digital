@@ -79,6 +79,7 @@ import {
   type ActivationCodeDoc,
   type PlanPricingConfig,
   type SellerDashboardBundle,
+  type StoredPlanKey,
   type SubscriptionPlanKey,
   type TenantExportResult,
   type TenantProfile,
@@ -219,10 +220,10 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
     text: string;
   } | null>(null);
 
-  // Activate / renew package modal state
+  // Activate / change package modal state
   const [planTarget, setPlanTarget] = useState<ActivatePlanTarget | null>(null);
   const [selectedActivatePlan, setSelectedActivatePlan] =
-    useState<SubscriptionPlanKey>('rent_1m');
+    useState<StoredPlanKey>('rent_1m');
   const [isActivatingPlan, setIsActivatingPlan] = useState(false);
   const [planModalError, setPlanModalError] = useState<string | null>(null);
 
@@ -693,8 +694,11 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
   const openActivatePlanModal = (codeDoc: ActivationCodeDoc, tenant: TenantProfile) => {
     setActionWarning(null);
     setPlanModalError(null);
-    const defaultPlan =
-      SUBSCRIPTION_PLANS.find((p) => planPricing[p.key].enabled)?.key || 'paid';
+    const isCurrentlyPaid =
+      !tenant.subscriptionStatus || tenant.subscriptionStatus === 'paid';
+    const defaultPlan: StoredPlanKey = isCurrentlyPaid
+      ? 'rent_1m'
+      : SUBSCRIPTION_PLANS.find((p) => planPricing[p.key].enabled)?.key || 'paid';
     setSelectedActivatePlan(defaultPlan);
     setPlanTarget({ codeDoc, tenant });
   };
@@ -704,18 +708,27 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
     setPlanModalError(null);
     setIsActivatingPlan(true);
     try {
-      const selectedPrice = planPricing[selectedActivatePlan]?.priceRp || 0;
-      await activateTenantPlan({
-        code: planTarget.codeDoc.code,
-        tenant: planTarget.tenant,
-        planKey: selectedActivatePlan,
-        priceRp: selectedPrice,
-      });
+      if (selectedActivatePlan === 'trial') {
+        await extendTenantTrialDays({
+          code: planTarget.codeDoc.code,
+          tenant: planTarget.tenant,
+          extraDays: FREE_TRIAL_DAYS,
+          resetStartToNow: true,
+        });
+      } else {
+        const selectedPrice = planPricing[selectedActivatePlan]?.priceRp || 0;
+        await activateTenantPlan({
+          code: planTarget.codeDoc.code,
+          tenant: planTarget.tenant,
+          planKey: selectedActivatePlan,
+          priceRp: selectedPrice,
+        });
+      }
       setPlanTarget(null);
       await loadDashboard();
     } catch (err) {
       setPlanModalError(
-        formatSellerError(err, 'Gagal mengaktifkan paket langganan.')
+        formatSellerError(err, 'Gagal memperbarui paket langganan.')
       );
     } finally {
       setIsActivatingPlan(false);
@@ -1955,7 +1968,7 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
                         </button>
                       )}
 
-                      {tenant && (isTrialMode || isRentalMode) && (
+                      {tenant && effectiveState === 'active' && (
                         <button
                           type="button"
                           onClick={() => openActivatePlanModal(codeDoc, tenant)}
@@ -1963,7 +1976,11 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
                         >
                           <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                           <span>
-                            {isRentalMode ? 'Perpanjang / Paket' : 'Aktifkan Paket'}
+                            {isRentalMode
+                              ? 'Perpanjang / Ubah'
+                              : isTrialMode
+                              ? 'Aktifkan Paket'
+                              : 'Ubah Paket'}
                           </span>
                         </button>
                       )}
@@ -2524,19 +2541,30 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
         );
       })()}
 
-      {/* Modal Aktifkan / Perpanjang Paket Sewa atau Permanen */}
+      {/* Modal Ubah / Aktifkan Paket (Trial, Sewa, atau Permanen) */}
       {planTarget && (() => {
-        const currentMeta = SUBSCRIPTION_PLANS.find((p) => p.key === selectedActivatePlan);
+        const isTrialSelected = selectedActivatePlan === 'trial';
+        const currentMeta = isTrialSelected
+          ? null
+          : SUBSCRIPTION_PLANS.find((p) => p.key === selectedActivatePlan);
+        const nowMs = Date.now();
         const existingActiveEnd =
+          !isTrialSelected &&
           planTarget.tenant.subscriptionStatus === 'rental' &&
           typeof planTarget.tenant.subscriptionEndsAtMs === 'number'
             ? planTarget.tenant.subscriptionEndsAtMs
             : 0;
-        const baseMs = Math.max(Date.now(), existingActiveEnd);
-        const previewEndMs =
-          currentMeta && currentMeta.durationDays !== null
-            ? baseMs + currentMeta.durationDays * MS_PER_DAY
-            : null;
+        const baseMs = Math.max(nowMs, existingActiveEnd);
+        const previewEndMs = isTrialSelected
+          ? nowMs + FREE_TRIAL_DAYS * MS_PER_DAY
+          : currentMeta && currentMeta.durationDays !== null
+          ? baseMs + currentMeta.durationDays * MS_PER_DAY
+          : null;
+        const currentStatusLabel = evaluateTenantTrialState(planTarget.tenant, nowMs).planLabel;
+        const selectedLabel = isTrialSelected
+          ? `Free Trial ${FREE_TRIAL_DAYS} Hari`
+          : currentMeta?.label || 'Paket';
+
         return (
           <div
             role="dialog"
@@ -2544,17 +2572,18 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
             aria-labelledby="activate-plan-modal-title"
             className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
           >
-            <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl sm:p-6">
+            <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-xl sm:p-6">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h2
                     id="activate-plan-modal-title"
                     className="text-base font-extrabold text-slate-900"
                   >
-                    Pilih Paket Aktivasi Pembeli
+                    Ubah / Aktifkan Paket Pembeli
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    {planTarget.tenant.name} · Kode {planTarget.codeDoc.code}
+                    {planTarget.tenant.name} · Kode {planTarget.codeDoc.code} · Saat ini:{' '}
+                    <span className="font-semibold text-slate-700">{currentStatusLabel}</span>
                   </p>
                 </div>
                 <button
@@ -2569,6 +2598,29 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
               </div>
 
               <div className="mt-4 space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedActivatePlan('trial')}
+                  disabled={isActivatingPlan}
+                  className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-3 text-left transition-colors ${
+                    isTrialSelected
+                      ? 'border-blue-600 bg-blue-50/70 ring-1 ring-inset ring-blue-600/20'
+                      : 'border-slate-200 bg-white hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900">
+                      Free Trial {FREE_TRIAL_DAYS} Hari
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Uji coba {FREE_TRIAL_DAYS} hari mulai dari hari ini
+                    </p>
+                  </div>
+                  <span className="shrink-0 text-xs font-extrabold text-blue-700">
+                    Gratis
+                  </span>
+                </button>
+
                 {SUBSCRIPTION_PLANS.map((plan) => {
                   const cfg = planPricing[plan.key];
                   const active = selectedActivatePlan === plan.key;
@@ -2608,13 +2660,13 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
               <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
                 {previewEndMs ? (
                   <p>
-                    Masa aktif baru berlaku s.d.{' '}
+                    {isTrialSelected ? 'Masa free trial baru berlaku mulai hari ini s.d. ' : 'Masa aktif baru berlaku s.d. '}
                     <strong className="text-slate-900">
                       {formatTrialEndDate(previewEndMs)}
                     </strong>
-                    {existingActiveEnd > Date.now()
+                    {existingActiveEnd > nowMs
                       ? ' (ditambahkan dari sisa masa aktif saat ini).'
-                      : '.'}
+                      : ' (dihitung dari hari ini).'}
                   </p>
                 ) : (
                   <p>
@@ -2655,8 +2707,8 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
                   <span>
                     {isActivatingPlan
-                      ? 'Mengaktifkan...'
-                      : `Aktifkan ${currentMeta?.label || 'Paket'}`}
+                      ? 'Menyimpan...'
+                      : `Terapkan ${selectedLabel}`}
                   </span>
                 </button>
               </div>
