@@ -76,6 +76,129 @@ export function sanitizeOrganizationProfile(
 
 export type ActivationCodeStatus = 'unused' | 'used' | 'disabled';
 export type TenantStatus = 'active' | 'disabled';
+export type SubscriptionStatus = 'trial' | 'rental' | 'paid';
+export type SubscriptionPlanKey = 'rent_1m' | 'rent_3m' | 'rent_6m' | 'paid';
+export type StoredPlanKey = 'trial' | SubscriptionPlanKey;
+export type TenantTrialMode =
+  | 'paid'
+  | 'trial_active'
+  | 'trial_warning'
+  | 'trial_expired'
+  | 'rental_active'
+  | 'rental_warning'
+  | 'rental_expired'
+  | 'disabled';
+
+export const FREE_TRIAL_DAYS = 30;
+export const TRIAL_WARNING_DAYS = 7;
+export const MS_PER_DAY = 24 * 60 * 60 * 1000;
+export const SELLER_CONTACT_WA_MAX = 30;
+export const SELLER_CONTACT_NAME_MAX = 80;
+export const PLAN_PRICE_MAX = 100_000_000;
+
+export interface SubscriptionPlanMeta {
+  key: SubscriptionPlanKey;
+  label: string;
+  shortLabel: string;
+  durationDays: number | null;
+  description: string;
+}
+
+export const SUBSCRIPTION_PLANS: SubscriptionPlanMeta[] = [
+  {
+    key: 'rent_1m',
+    label: 'Sewa 1 Bulan',
+    shortLabel: '1 Bln',
+    durationDays: 30,
+    description: 'Masa aktif 30 hari',
+  },
+  {
+    key: 'rent_3m',
+    label: 'Sewa 3 Bulan',
+    shortLabel: '3 Bln',
+    durationDays: 90,
+    description: 'Masa aktif 90 hari',
+  },
+  {
+    key: 'rent_6m',
+    label: 'Sewa 6 Bulan',
+    shortLabel: '6 Bln',
+    durationDays: 180,
+    description: 'Masa aktif 180 hari',
+  },
+  {
+    key: 'paid',
+    label: 'Aktif Permanen',
+    shortLabel: 'Permanen',
+    durationDays: null,
+    description: 'Sekali bayar, aktif selamanya',
+  },
+];
+
+export interface PlanPricingItem {
+  enabled: boolean;
+  priceRp: number;
+}
+
+export type PlanPricingConfig = Record<SubscriptionPlanKey, PlanPricingItem>;
+
+export interface SellerContactConfig {
+  sellerWa: string;
+  sellerName: string;
+  planPricing: PlanPricingConfig;
+}
+
+export function createDefaultPlanPricing(): PlanPricingConfig {
+  return {
+    rent_1m: { enabled: true, priceRp: 0 },
+    rent_3m: { enabled: true, priceRp: 0 },
+    rent_6m: { enabled: true, priceRp: 0 },
+    paid: { enabled: true, priceRp: 0 },
+  };
+}
+
+export function sanitizePlanPricing(input?: Partial<Record<string, Partial<PlanPricingItem>>> | null): PlanPricingConfig {
+  const defaults = createDefaultPlanPricing();
+  for (const plan of SUBSCRIPTION_PLANS) {
+    const raw = input?.[plan.key];
+    if (raw && typeof raw === 'object') {
+      const enabled = typeof raw.enabled === 'boolean' ? raw.enabled : true;
+      const num = Number(raw.priceRp);
+      const priceRp = Number.isFinite(num) && num >= 0 ? Math.min(PLAN_PRICE_MAX, Math.round(num)) : 0;
+      defaults[plan.key] = { enabled, priceRp };
+    }
+  }
+  return defaults;
+}
+
+export function formatRupiahPrice(amount: number): string {
+  if (!Number.isFinite(amount) || amount <= 0) return 'Hubungi penjual';
+  try {
+    return new Intl.NumberFormat('id-ID', {
+      style: 'currency',
+      currency: 'IDR',
+      maximumFractionDigits: 0,
+    }).format(amount);
+  } catch {
+    return `Rp ${Math.round(amount).toLocaleString('id-ID')}`;
+  }
+}
+
+export function getSubscriptionPlanMeta(key: StoredPlanKey | null | undefined): SubscriptionPlanMeta | null {
+  if (!key || key === 'trial') return null;
+  return SUBSCRIPTION_PLANS.find((p) => p.key === key) || null;
+}
+
+export interface TenantTrialEvaluation {
+  mode: TenantTrialMode;
+  remainingDays: number;
+  trialEndsAtMs: number | null;
+  isLocked: boolean;
+  showWarning: boolean;
+  isRental: boolean;
+  planKey: StoredPlanKey | null;
+  planLabel: string;
+}
 
 export interface ActivationCodeDoc {
   code: string;
@@ -103,6 +226,13 @@ export interface TenantProfile {
   ownerUid: string;
   ownerEmail: string;
   status: TenantStatus;
+  subscriptionStatus?: SubscriptionStatus;
+  subscriptionPlan?: StoredPlanKey;
+  subscriptionEndsAtMs?: number;
+  lastActivatedPriceRp?: number;
+  trialStartedAtMs?: number;
+  trialEndsAtMs?: number;
+  activatedPaidAtMs?: number;
   activationCodeId: string;
   activePeriode: string;
   periodes: string[];
@@ -112,6 +242,146 @@ export interface TenantProfile {
   organizationProfile?: OrganizationProfile;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
+}
+
+export function normalizeWaPhone(raw: string): string {
+  const digits = String(raw || '').replace(/\D+/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('0')) return `62${digits.slice(1)}`;
+  if (digits.startsWith('8')) return `62${digits}`;
+  return digits.slice(0, SELLER_CONTACT_WA_MAX);
+}
+
+export function formatTrialEndDate(ms: number | null | undefined): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) return '-';
+  try {
+    return new Intl.DateTimeFormat('id-ID', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }).format(new Date(ms));
+  } catch {
+    return new Date(ms).toLocaleDateString('id-ID');
+  }
+}
+
+export function evaluateTenantTrialState(
+  tenant: TenantProfile | null | undefined,
+  nowMs: number = Date.now()
+): TenantTrialEvaluation {
+  if (!tenant) {
+    return {
+      mode: 'paid',
+      remainingDays: 0,
+      trialEndsAtMs: null,
+      isLocked: false,
+      showWarning: false,
+      isRental: false,
+      planKey: null,
+      planLabel: 'Permanen',
+    };
+  }
+  if (tenant.status === 'disabled') {
+    const fallbackEnd =
+      tenant.subscriptionStatus === 'rental'
+        ? tenant.subscriptionEndsAtMs
+        : tenant.trialEndsAtMs;
+    return {
+      mode: 'disabled',
+      remainingDays: 0,
+      trialEndsAtMs: typeof fallbackEnd === 'number' ? fallbackEnd : null,
+      isLocked: true,
+      showWarning: false,
+      isRental: tenant.subscriptionStatus === 'rental',
+      planKey: tenant.subscriptionPlan || null,
+      planLabel: 'Dinonaktifkan',
+    };
+  }
+  if (tenant.activationCodeId === SELLER_TEST_CODE_ID) {
+    return {
+      mode: 'paid',
+      remainingDays: 0,
+      trialEndsAtMs: null,
+      isLocked: false,
+      showWarning: false,
+      isRental: false,
+      planKey: 'paid',
+      planLabel: 'Permanen',
+    };
+  }
+  // Backward compatibility: existing tenants without subscriptionStatus stay active/paid.
+  if (!tenant.subscriptionStatus || tenant.subscriptionStatus === 'paid') {
+    return {
+      mode: 'paid',
+      remainingDays: 0,
+      trialEndsAtMs: null,
+      isLocked: false,
+      showWarning: false,
+      isRental: false,
+      planKey: 'paid',
+      planLabel: 'Aktif Permanen',
+    };
+  }
+
+  const isRental = tenant.subscriptionStatus === 'rental';
+  const endsAtMs = isRental ? tenant.subscriptionEndsAtMs : tenant.trialEndsAtMs;
+  const planMeta = isRental ? getSubscriptionPlanMeta(tenant.subscriptionPlan) : null;
+  const planLabel = isRental
+    ? planMeta?.label || 'Paket Sewa'
+    : `Free Trial ${FREE_TRIAL_DAYS} Hari`;
+  const planKey: StoredPlanKey = isRental
+    ? tenant.subscriptionPlan || 'rent_1m'
+    : 'trial';
+
+  if (typeof endsAtMs !== 'number' || !Number.isFinite(endsAtMs)) {
+    return {
+      mode: 'paid',
+      remainingDays: 0,
+      trialEndsAtMs: null,
+      isLocked: false,
+      showWarning: false,
+      isRental: false,
+      planKey: 'paid',
+      planLabel: 'Aktif Permanen',
+    };
+  }
+
+  const remainingMs = endsAtMs - nowMs;
+  if (remainingMs <= 0) {
+    return {
+      mode: isRental ? 'rental_expired' : 'trial_expired',
+      remainingDays: 0,
+      trialEndsAtMs: endsAtMs,
+      isLocked: true,
+      showWarning: false,
+      isRental,
+      planKey,
+      planLabel,
+    };
+  }
+  const remainingDays = Math.ceil(remainingMs / MS_PER_DAY);
+  if (remainingDays <= TRIAL_WARNING_DAYS) {
+    return {
+      mode: isRental ? 'rental_warning' : 'trial_warning',
+      remainingDays,
+      trialEndsAtMs: endsAtMs,
+      isLocked: false,
+      showWarning: true,
+      isRental,
+      planKey,
+      planLabel,
+    };
+  }
+  return {
+    mode: isRental ? 'rental_active' : 'trial_active',
+    remainingDays,
+    trialEndsAtMs: endsAtMs,
+    isLocked: false,
+    showWarning: false,
+    isRental,
+    planKey,
+    planLabel,
+  };
 }
 
 export interface PublicTenantHeader {
@@ -439,6 +709,191 @@ export async function setBuyerAccessStatus(params: {
       tenant ? `tenants/${tenant.tenantId}` : `activationCodes/${code}`
     );
   }
+}
+
+export async function activateTenantPaidSubscription(params: {
+  code: string;
+  tenant: TenantProfile;
+}): Promise<void> {
+  await activateTenantPlan({
+    code: params.code,
+    tenant: params.tenant,
+    planKey: 'paid',
+    priceRp: 0,
+  });
+}
+
+export async function activateTenantPlan(params: {
+  code: string;
+  tenant: TenantProfile;
+  planKey: SubscriptionPlanKey;
+  priceRp?: number;
+}): Promise<{ nextEndsAtMs: number | null }> {
+  const { code, tenant, planKey, priceRp = 0 } = params;
+  const planMeta = getSubscriptionPlanMeta(planKey);
+  if (!planMeta) {
+    throw new Error('Paket langganan tidak dikenal.');
+  }
+
+  const now = Date.now();
+  const cleanPrice =
+    Number.isFinite(Number(priceRp)) && Number(priceRp) >= 0
+      ? Math.min(PLAN_PRICE_MAX, Math.round(Number(priceRp)))
+      : 0;
+  const batch = writeBatch(db);
+
+  batch.update(doc(db, 'activationCodes', code), {
+    status: 'used',
+    updatedAt: serverTimestamp(),
+  });
+
+  let nextEndsAtMs: number | null = null;
+
+  if (planKey === 'paid' || planMeta.durationDays === null) {
+    batch.update(doc(db, 'tenants', tenant.tenantId), {
+      status: 'active',
+      subscriptionStatus: 'paid',
+      subscriptionPlan: 'paid',
+      activatedPaidAtMs: now,
+      lastActivatedPriceRp: cleanPrice,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    const existingActiveEnd =
+      tenant.subscriptionStatus === 'rental' && typeof tenant.subscriptionEndsAtMs === 'number'
+        ? tenant.subscriptionEndsAtMs
+        : 0;
+    const baseMs = Math.max(now, existingActiveEnd);
+    nextEndsAtMs = baseMs + planMeta.durationDays * MS_PER_DAY;
+    batch.update(doc(db, 'tenants', tenant.tenantId), {
+      status: 'active',
+      subscriptionStatus: 'rental',
+      subscriptionPlan: planKey,
+      subscriptionEndsAtMs: nextEndsAtMs,
+      activatedPaidAtMs: now,
+      lastActivatedPriceRp: cleanPrice,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    const pubRef = doc(db, 'publicTenants', tenant.slug);
+    const pubSnap = await getDoc(pubRef);
+    if (pubSnap.exists()) {
+      batch.update(pubRef, {
+        status: 'active',
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // ignore if publicTenant hasn't been published yet
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `tenants/${tenant.tenantId}`);
+  }
+
+  return { nextEndsAtMs };
+}
+
+export async function extendTenantTrialDays(params: {
+  code: string;
+  tenant: TenantProfile;
+  extraDays?: number;
+}): Promise<number> {
+  const { code, tenant, extraDays = FREE_TRIAL_DAYS } = params;
+  const now = Date.now();
+  const baseMs = Math.max(
+    now,
+    typeof tenant.trialEndsAtMs === 'number' ? tenant.trialEndsAtMs : 0
+  );
+  const nextEndsAtMs = baseMs + extraDays * MS_PER_DAY;
+  const startedAtMs =
+    typeof tenant.trialStartedAtMs === 'number' && tenant.trialStartedAtMs > 0
+      ? tenant.trialStartedAtMs
+      : now;
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'activationCodes', code), {
+    status: 'used',
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.update(doc(db, 'tenants', tenant.tenantId), {
+    status: 'active',
+    subscriptionStatus: 'trial',
+    subscriptionPlan: 'trial',
+    trialStartedAtMs: startedAtMs,
+    trialEndsAtMs: nextEndsAtMs,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    const pubRef = doc(db, 'publicTenants', tenant.slug);
+    const pubSnap = await getDoc(pubRef);
+    if (pubSnap.exists()) {
+      batch.update(pubRef, {
+        status: 'active',
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // ignore if publicTenant hasn't been published yet
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `tenants/${tenant.tenantId}`);
+  }
+
+  return nextEndsAtMs;
+}
+
+export async function loadSellerContactConfig(): Promise<SellerContactConfig> {
+  try {
+    const snap = await getDoc(doc(db, 'publicConfig', 'seller'));
+    if (!snap.exists()) {
+      return {
+        sellerWa: '',
+        sellerName: '',
+        planPricing: createDefaultPlanPricing(),
+      };
+    }
+    const data = snap.data() as Partial<SellerContactConfig>;
+    return {
+      sellerWa: normalizeWaPhone(data.sellerWa || ''),
+      sellerName: String(data.sellerName || '').trim().slice(0, SELLER_CONTACT_NAME_MAX),
+      planPricing: sanitizePlanPricing(data.planPricing),
+    };
+  } catch {
+    return {
+      sellerWa: '',
+      sellerName: '',
+      planPricing: createDefaultPlanPricing(),
+    };
+  }
+}
+
+export async function saveSellerContactConfig(
+  config: SellerContactConfig
+): Promise<SellerContactConfig> {
+  const sanitized: SellerContactConfig = {
+    sellerWa: normalizeWaPhone(config.sellerWa).slice(0, SELLER_CONTACT_WA_MAX),
+    sellerName: String(config.sellerName || '').trim().slice(0, SELLER_CONTACT_NAME_MAX),
+    planPricing: sanitizePlanPricing(config.planPricing),
+  };
+  try {
+    await setDoc(doc(db, 'publicConfig', 'seller'), {
+      ...sanitized,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'publicConfig/seller');
+  }
+  return sanitized;
 }
 
 export async function removeUnusedActivationCode(code: string): Promise<void> {
@@ -1580,6 +2035,7 @@ export async function activateBuyerWorkspace(params: {
     }
   }
 
+  const nowMs = Date.now();
   const tenantId = `ten_${codeCheck.targetSlug.slice(0, 40)}_${randomShortSuffix(6)}`;
   const batch = writeBatch(db);
   const tenantPayload: Omit<TenantProfile, 'createdAt' | 'updatedAt'> & {
@@ -1592,6 +2048,9 @@ export async function activateBuyerWorkspace(params: {
     ownerUid: user.uid,
     ownerEmail: email,
     status: 'active',
+    subscriptionStatus: 'trial',
+    trialStartedAtMs: nowMs,
+    trialEndsAtMs: nowMs + FREE_TRIAL_DAYS * MS_PER_DAY,
     activationCodeId: codeCheck.code,
     activePeriode: '',
     periodes: [],
@@ -1768,6 +2227,7 @@ export async function ensureSellerTestWorkspace(
       ownerUid: user.uid,
       ownerEmail,
       status: 'active',
+      subscriptionStatus: 'paid',
       activationCodeId: SELLER_TEST_CODE_ID,
       activePeriode: '',
       periodes: [],
@@ -1828,7 +2288,11 @@ export async function signOutFirebaseUser(): Promise<void> {
 export async function loadTenantWorkbookFromCloud(
   tenant: TenantProfile
 ): Promise<SandboxDataset | null> {
-  if (tenant.status !== 'active' || tenant.periodes.length === 0) {
+  if (
+    tenant.status !== 'active' ||
+    evaluateTenantTrialState(tenant).isLocked ||
+    tenant.periodes.length === 0
+  ) {
     return null;
   }
 
@@ -1918,7 +2382,7 @@ export async function saveTenantWorkbookToCloud(params: {
   changedPeriodes?: string[];
 }): Promise<void> {
   const { tenant, workbook } = params;
-  if (tenant.status !== 'active') return;
+  if (tenant.status !== 'active' || evaluateTenantTrialState(tenant).isLocked) return;
 
   const tenantRef = doc(db, 'tenants', tenant.tenantId);
 

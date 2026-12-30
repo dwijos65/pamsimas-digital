@@ -19,6 +19,10 @@ import { RoleLoginPortal } from './components/RoleLoginPortal';
 import { SellerPanelPage } from './components/SellerPanelPage';
 import { TreasurerAccountsModal } from './components/TreasurerAccountsModal';
 import {
+  TrialExpiredLockScreen,
+  TrialWarningBanner,
+} from './components/TrialStatusUI';
+import {
   claimAdminPasscode,
   fetchAuthConfig,
   loginAdminWithPasscode,
@@ -32,15 +36,19 @@ import { auth } from './services/firebase';
 import {
   activateBuyerWorkspace,
   checkIsCurrentUserSeller,
+  createDefaultPlanPricing,
+  evaluateTenantTrialState,
   fetchPublicTenantHeader,
   listActivePublicVillages,
   loadOwnedTenant,
+  loadSellerContactConfig,
   loadTenantWorkbookFromCloud,
   loginBuyerWithFirebase,
   reloadTenantById,
   saveTenantWorkbookToCloud,
   signOutFirebaseUser,
   type PublicTenantHeader,
+  type SellerContactConfig,
   type TenantProfile,
 } from './services/tenantCloud';
 import {
@@ -231,6 +239,12 @@ export default function App() {
   const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
   const [fieldSearchOpen, setFieldSearchOpen] = useState(false);
   const [mobileAccountMenuOpen, setMobileAccountMenuOpen] = useState(false);
+  const [sellerContact, setSellerContact] = useState<SellerContactConfig>(() => ({
+    sellerWa: '',
+    sellerName: '',
+    planPricing: createDefaultPlanPricing(),
+  }));
+  const [trialBannerDismissed, setTrialBannerDismissed] = useState(false);
 
   useEffect(() => {
     if (activeTab !== 'field') {
@@ -496,11 +510,31 @@ export default function App() {
     return unsubscribe;
   }, []);
 
+  useEffect(() => {
+    if (!firebaseUser) return;
+    let cancelled = false;
+    void loadSellerContactConfig().then((cfg) => {
+      if (!cancelled) setSellerContact(cfg);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseUser]);
+
+  const tenantTrialState = useMemo(
+    () =>
+      isSellerSandboxSession
+        ? evaluateTenantTrialState(null)
+        : evaluateTenantTrialState(activeTenant),
+    [activeTenant, isSellerSandboxSession]
+  );
+
   // Debounced auto-save to Firestore whenever active Admin or Bendahara edits workbook
   useEffect(() => {
     if (
       !activeTenant ||
       activeTenant.status !== 'active' ||
+      tenantTrialState.isLocked ||
       isLoadingCloudWorkbook ||
       userRole !== 'admin' ||
       (staffRole !== 'owner' && staffRole !== 'treasurer')
@@ -546,7 +580,14 @@ export default function App() {
     }, 1200);
 
     return () => window.clearTimeout(timer);
-  }, [workbook, activeTenant, isLoadingCloudWorkbook, userRole, staffRole]);
+  }, [
+    workbook,
+    activeTenant,
+    tenantTrialState.isLocked,
+    isLoadingCloudWorkbook,
+    userRole,
+    staffRole,
+  ]);
 
   useEffect(() => {
     if (isRestoringSession || !firebaseAuthReady) return;
@@ -595,7 +636,7 @@ export default function App() {
         setAdminEmail(fbRes.tenant.ownerEmail || fbRes.user.email || email);
         setUserRole('admin');
         setActiveTab('admin');
-        if (fbRes.tenant.status === 'active') {
+        if (fbRes.tenant.status === 'active' && !evaluateTenantTrialState(fbRes.tenant).isLocked) {
           setIsLoadingCloudWorkbook(true);
           try {
             const cloudWb = await loadTenantWorkbookFromCloud(fbRes.tenant);
@@ -831,10 +872,14 @@ export default function App() {
 
   const handleRefreshTenantStatus = async () => {
     if (!activeTenant) return;
-    const latest = await reloadTenantById(activeTenant.tenantId);
+    const [latest, latestContact] = await Promise.all([
+      reloadTenantById(activeTenant.tenantId),
+      loadSellerContactConfig(),
+    ]);
+    setSellerContact(latestContact);
     if (latest) {
       setActiveTenant(latest);
-      if (latest.status === 'active') {
+      if (latest.status === 'active' && !evaluateTenantTrialState(latest).isLocked) {
         const cloudWb = await loadTenantWorkbookFromCloud(latest);
         const resolved = cloudWb || loadSavedWorkbook(latest.tenantId);
         lastSyncedSignaturesRef.current = buildPeriodSignatures(resolved);
@@ -1073,49 +1118,21 @@ export default function App() {
     );
   }
 
-  // Suspended Tenant Screen if Seller disabled this buyer workspace
-  if (userRole === 'admin' && activeTenant && activeTenant.status === 'disabled') {
+  // Locked Tenant Screen (30-day free trial expired OR Seller disabled this buyer workspace)
+  if (
+    userRole === 'admin' &&
+    activeTenant &&
+    !isSellerSandboxSession &&
+    tenantTrialState.isLocked
+  ) {
     return (
-      <div className="flex min-h-[100dvh] items-center justify-center bg-slate-100 px-4 py-8">
-        <div className="w-full max-w-md rounded-2xl border border-red-200 bg-white p-6 shadow-sm sm:p-7">
-          <div className="flex items-start gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-red-50 text-red-700">
-              <ShieldAlert className="h-5 w-5" />
-            </div>
-            <div>
-              <h1 className="text-lg font-bold text-slate-900">
-                Akses Ruang Kerja Dinonaktifkan
-              </h1>
-              <p className="mt-1 text-xs font-semibold text-slate-500">
-                {activeTenant.name} · Kode {activeTenant.activationCodeId}
-              </p>
-            </div>
-          </div>
-
-          <p className="mt-4 text-sm leading-relaxed text-slate-600">
-            Ruang kerja PAMSIMAS Digital untuk wilayah ini sedang dinonaktifkan oleh penjual aplikasi. Hubungi penjual untuk mengaktifkan kembali akses Anda.
-          </p>
-
-          <div className="mt-6 flex flex-col gap-2.5 sm:flex-row">
-            <button
-              type="button"
-              onClick={() => void handleRefreshTenantStatus()}
-              className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-xs font-bold text-white hover:bg-blue-800"
-            >
-              <RefreshCw className="h-4 w-4" />
-              <span>Periksa Status Lagi</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleLogout()}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <LogOut className="h-4 w-4" />
-              <span>Keluar</span>
-            </button>
-          </div>
-        </div>
-      </div>
+      <TrialExpiredLockScreen
+        tenant={activeTenant}
+        trialState={tenantTrialState}
+        sellerContact={sellerContact}
+        onRefreshStatus={handleRefreshTenantStatus}
+        onLogout={handleLogout}
+      />
     );
   }
 
@@ -1350,6 +1367,18 @@ export default function App() {
 
       {/* Main Content */}
       <main className="flex-1">
+        {userRole === 'admin' &&
+          activeTenant &&
+          !isSellerSandboxSession &&
+          tenantTrialState.showWarning &&
+          !trialBannerDismissed && (
+            <TrialWarningBanner
+              tenant={activeTenant}
+              trialState={tenantTrialState}
+              sellerContact={sellerContact}
+              onDismiss={() => setTrialBannerDismissed(true)}
+            />
+          )}
         {activeTab === 'guide' ? (
           <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 sm:py-10">
             <div className="ft-card p-6 sm:p-8">

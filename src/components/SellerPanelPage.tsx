@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  CalendarPlus,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -13,6 +14,7 @@ import {
   KeyRound,
   Lock,
   LogOut,
+  MessageCircle,
   Pencil,
   Plus,
   RefreshCw,
@@ -35,19 +37,32 @@ import {
 } from '../services/authErrorHelper';
 import type { User as FirebaseUser } from 'firebase/auth';
 import {
+  activateTenantPlan,
   checkIsCurrentUserSeller,
   CODE_KEY_MAX,
+  createDefaultPlanPricing,
   deleteTenantPermanently,
   ensureSellerTestWorkspace,
+  evaluateTenantTrialState,
   exportTenantData,
+  extendTenantTrialDays,
   fetchSellerDashboardData,
+  formatRupiahPrice,
+  formatTrialEndDate,
+  FREE_TRIAL_DAYS,
   generateActivationCode,
   getSellerPasscodeUnlockedUid,
   issueActivationCode,
+  loadSellerContactConfig,
   loadSellerPasscodeState,
   loadSellerTestWorkspace,
+  MS_PER_DAY,
   normalizeActivationCode,
+  PLAN_PRICE_MAX,
   removeUnusedActivationCode,
+  saveSellerContactConfig,
+  SELLER_CONTACT_NAME_MAX,
+  SELLER_CONTACT_WA_MAX,
   SELLER_NOTE_MAX,
   SELLER_PASSCODE_MAX_ATTEMPTS,
   SELLER_PASSCODE_MIN,
@@ -57,17 +72,20 @@ import {
   signInSellerWithGoogle,
   signOutFirebaseUser,
   slugifyVillageName,
+  SUBSCRIPTION_PLANS,
   updateTenantDisplayLabel,
   verifySellerPasscode,
   VILLAGE_NAME_MAX,
   type ActivationCodeDoc,
+  type PlanPricingConfig,
   type SellerDashboardBundle,
+  type SubscriptionPlanKey,
   type TenantExportResult,
   type TenantProfile,
 } from '../services/tenantCloud';
 import { ConfirmModal } from './ConfirmModal';
 
-type SellerFilterTab = 'all' | 'active' | 'unused' | 'disabled';
+type SellerFilterTab = 'all' | 'active' | 'trial' | 'rental' | 'expired' | 'unused' | 'disabled';
 
 interface SellerPanelPageProps {
   firebaseUser: FirebaseUser | null;
@@ -91,6 +109,11 @@ interface DeleteTenantTarget {
 }
 
 interface EditLabelTarget {
+  codeDoc: ActivationCodeDoc;
+  tenant: TenantProfile;
+}
+
+interface ActivatePlanTarget {
   codeDoc: ActivationCodeDoc;
   tenant: TenantProfile;
 }
@@ -184,6 +207,25 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
   const [isOpeningWorkspace, setIsOpeningWorkspace] = useState(false);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
+  // Seller WhatsApp contact & package pricing config
+  const [contactSellerName, setContactSellerName] = useState('');
+  const [contactSellerWa, setContactSellerWa] = useState('');
+  const [planPricing, setPlanPricing] = useState<PlanPricingConfig>(() =>
+    createDefaultPlanPricing()
+  );
+  const [isSavingContact, setIsSavingContact] = useState(false);
+  const [contactNotice, setContactNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  // Activate / renew package modal state
+  const [planTarget, setPlanTarget] = useState<ActivatePlanTarget | null>(null);
+  const [selectedActivatePlan, setSelectedActivatePlan] =
+    useState<SubscriptionPlanKey>('rent_1m');
+  const [isActivatingPlan, setIsActivatingPlan] = useState(false);
+  const [planModalError, setPlanModalError] = useState<string | null>(null);
+
   const lockRemainingMs = lockedUntilMs > nowMs ? lockedUntilMs - nowMs : 0;
 
   useEffect(() => {
@@ -221,12 +263,16 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
     setIsLoadingData(true);
     setDataError(null);
     try {
-      const [next, testWs] = await Promise.all([
+      const [next, testWs, contactCfg] = await Promise.all([
         fetchSellerDashboardData(),
         firebaseUser ? loadSellerTestWorkspace(firebaseUser.uid).catch(() => null) : Promise.resolve(null),
+        loadSellerContactConfig(),
       ]);
       setBundle(next);
       setSellerWorkspace(testWs);
+      setContactSellerName(contactCfg.sellerName);
+      setContactSellerWa(contactCfg.sellerWa);
+      setPlanPricing(contactCfg.planPricing);
     } catch (err) {
       setDataError(
         formatSellerError(err, 'Gagal memuat daftar kode aktivasi & pembeli.')
@@ -235,6 +281,49 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
       setIsLoadingData(false);
     }
   }, [firebaseUser]);
+
+  const handleSaveSellerContact = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setContactNotice(null);
+    setIsSavingContact(true);
+    try {
+      const saved = await saveSellerContactConfig({
+        sellerName: contactSellerName,
+        sellerWa: contactSellerWa,
+        planPricing,
+      });
+      setContactSellerName(saved.sellerName);
+      setContactSellerWa(saved.sellerWa);
+      setPlanPricing(saved.planPricing);
+      setContactNotice({
+        type: 'success',
+        text: 'Kontak WhatsApp penjual & daftar harga paket berhasil disimpan. Pembeli akan langsung melihat pilihan paket dan harga terbaru.',
+      });
+    } catch (err) {
+      setContactNotice({
+        type: 'error',
+        text: formatSellerError(err, 'Gagal menyimpan kontak & harga paket.'),
+      });
+    } finally {
+      setIsSavingContact(false);
+    }
+  };
+
+  const handleUpdatePlanPrice = (key: SubscriptionPlanKey, rawValue: string) => {
+    const digits = rawValue.replace(/\D+/g, '');
+    const num = digits ? Math.min(PLAN_PRICE_MAX, Number(digits)) : 0;
+    setPlanPricing((prev) => ({
+      ...prev,
+      [key]: { ...prev[key], priceRp: Number.isFinite(num) ? num : 0 },
+    }));
+  };
+
+  const handleTogglePlanEnabled = (key: SubscriptionPlanKey, enabled: boolean) => {
+    setPlanPricing((prev) => ({
+      ...prev,
+      [key]: { ...prev[key], enabled },
+    }));
+  };
 
   const handleOpenMyBendaharaWorkspace = async () => {
     if (!firebaseUser || !onOpenSellerWorkspace) return;
@@ -420,6 +509,19 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
     const baseUrl = getShareableBaseUrl();
     const activationUrl = `${baseUrl}?aktivasi=${encodeURIComponent(code)}`;
     const staffLoginUrl = `${baseUrl}?login=staff`;
+    const pricedPlans = SUBSCRIPTION_PLANS.filter(
+      (p) => planPricing[p.key].enabled && planPricing[p.key].priceRp > 0
+    );
+    const pricingLines =
+      pricedPlans.length > 0
+        ? [
+            '',
+            'Pilihan paket setelah masa trial:',
+            ...pricedPlans.map(
+              (p) => `- ${p.label}: ${formatRupiahPrice(planPricing[p.key].priceRp)}`
+            ),
+          ]
+        : [];
     return [
       `Halo Pengurus *${boundVillageName}*,`,
       '',
@@ -427,12 +529,15 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
       `Link Aktivasi Pembeli: ${activationUrl}`,
       `Kode Aktivasi: *${code}*`,
       '',
-      `Cara mengaktifkan:`,
+      `Cara mengaktifkan (Free Trial ${FREE_TRIAL_DAYS} hari):`,
       `1. Klik link aktivasi di atas`,
       `2. Buat *Email & Passcode Admin* Anda sendiri`,
       '',
       `Setelah aktif, simpan link masuk harian Admin & Bendahara berikut:`,
       `${staffLoginUrl}`,
+      ...pricingLines,
+      '',
+      `Aplikasi otomatis menampilkan pengingat 7 hari sebelum masa aktif berakhir.`,
       '',
       `Terima kasih.`,
     ].join('\n');
@@ -482,8 +587,10 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
 
   const combinedItems = useMemo(() => {
     if (!bundle) return [];
+    const currentNow = Date.now();
     return bundle.codes.map((c) => {
       const tenant = c.tenantId ? tenantById.get(c.tenantId) || null : null;
+      const trialState = tenant ? evaluateTenantTrialState(tenant, currentNow) : null;
       const effectiveState: 'active' | 'unused' | 'disabled' =
         c.status === 'disabled' || tenant?.status === 'disabled'
           ? 'disabled'
@@ -493,6 +600,7 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
       return {
         codeDoc: c,
         tenant,
+        trialState,
         note: bundle.notesByCode[c.code] || '',
         effectiveState,
       };
@@ -501,16 +609,42 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
 
   const metrics = useMemo(() => {
     let activeCount = 0;
+    let trialCount = 0;
+    let rentalCount = 0;
+    let expiredCount = 0;
     let unusedCount = 0;
     let disabledCount = 0;
     for (const item of combinedItems) {
-      if (item.effectiveState === 'active') activeCount++;
-      else if (item.effectiveState === 'unused') unusedCount++;
-      else disabledCount++;
+      if (item.effectiveState === 'disabled') {
+        disabledCount++;
+      } else if (item.effectiveState === 'unused') {
+        unusedCount++;
+      } else {
+        activeCount++;
+        if (
+          item.trialState?.mode === 'trial_expired' ||
+          item.trialState?.mode === 'rental_expired'
+        ) {
+          expiredCount++;
+        } else if (
+          item.trialState?.mode === 'trial_active' ||
+          item.trialState?.mode === 'trial_warning'
+        ) {
+          trialCount++;
+        } else if (
+          item.trialState?.mode === 'rental_active' ||
+          item.trialState?.mode === 'rental_warning'
+        ) {
+          rentalCount++;
+        }
+      }
     }
     return {
       total: combinedItems.length,
       activeCount,
+      trialCount,
+      rentalCount,
+      expiredCount,
       unusedCount,
       disabledCount,
     };
@@ -519,7 +653,33 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return combinedItems.filter((item) => {
-      if (filterTab !== 'all' && item.effectiveState !== filterTab) return false;
+      if (filterTab === 'active' && item.effectiveState !== 'active') return false;
+      if (filterTab === 'unused' && item.effectiveState !== 'unused') return false;
+      if (filterTab === 'disabled' && item.effectiveState !== 'disabled') return false;
+      if (
+        filterTab === 'trial' &&
+        (item.effectiveState !== 'active' ||
+          (item.trialState?.mode !== 'trial_active' &&
+            item.trialState?.mode !== 'trial_warning'))
+      ) {
+        return false;
+      }
+      if (
+        filterTab === 'rental' &&
+        (item.effectiveState !== 'active' ||
+          (item.trialState?.mode !== 'rental_active' &&
+            item.trialState?.mode !== 'rental_warning'))
+      ) {
+        return false;
+      }
+      if (
+        filterTab === 'expired' &&
+        (item.effectiveState !== 'active' ||
+          (item.trialState?.mode !== 'trial_expired' &&
+            item.trialState?.mode !== 'rental_expired'))
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         item.codeDoc.code.toLowerCase().includes(q) ||
@@ -529,6 +689,63 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
       );
     });
   }, [combinedItems, filterTab, searchQuery]);
+
+  const openActivatePlanModal = (codeDoc: ActivationCodeDoc, tenant: TenantProfile) => {
+    setActionWarning(null);
+    setPlanModalError(null);
+    const defaultPlan =
+      SUBSCRIPTION_PLANS.find((p) => planPricing[p.key].enabled)?.key || 'paid';
+    setSelectedActivatePlan(defaultPlan);
+    setPlanTarget({ codeDoc, tenant });
+  };
+
+  const handleConfirmActivatePlan = async () => {
+    if (!planTarget) return;
+    setPlanModalError(null);
+    setIsActivatingPlan(true);
+    try {
+      const selectedPrice = planPricing[selectedActivatePlan]?.priceRp || 0;
+      await activateTenantPlan({
+        code: planTarget.codeDoc.code,
+        tenant: planTarget.tenant,
+        planKey: selectedActivatePlan,
+        priceRp: selectedPrice,
+      });
+      setPlanTarget(null);
+      await loadDashboard();
+    } catch (err) {
+      setPlanModalError(
+        formatSellerError(err, 'Gagal mengaktifkan paket langganan.')
+      );
+    } finally {
+      setIsActivatingPlan(false);
+    }
+  };
+
+  const requestExtendTrial = (codeDoc: ActivationCodeDoc, tenant: TenantProfile) => {
+    setActionWarning(null);
+    const currentEnd = tenant.trialEndsAtMs
+      ? formatTrialEndDate(tenant.trialEndsAtMs)
+      : 'hari ini';
+    setConfirmAction({
+      title: `Perpanjang Trial +${FREE_TRIAL_DAYS} Hari?`,
+      description: `Masa uji coba gratis ${tenant.name || codeDoc.boundVillageName} akan ditambah ${FREE_TRIAL_DAYS} hari dan akses ruang kerja dibuka kembali.`,
+      details: [
+        `Kode: ${codeDoc.code}`,
+        `Batas saat ini: ${currentEnd}`,
+      ],
+      confirmLabel: `Tambah +${FREE_TRIAL_DAYS} Hari`,
+      variant: 'primary',
+      action: async () => {
+        await extendTenantTrialDays({
+          code: codeDoc.code,
+          tenant,
+          extraDays: FREE_TRIAL_DAYS,
+        });
+        await loadDashboard();
+      },
+    });
+  };
 
   const requestToggleStatus = (
     codeDoc: ActivationCodeDoc,
@@ -1031,8 +1248,8 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
-        {/* 4-Column Metric Strip */}
-        <div className="ft-metric-strip grid grid-cols-2 sm:grid-cols-4">
+        {/* Metric Strip */}
+        <div className="ft-metric-strip grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
           <div className="bg-white p-4">
             <p className="text-xs font-medium text-slate-500">Total Lisensi</p>
             <p className="font-mono-num mt-1 text-2xl font-bold text-slate-900">
@@ -1046,15 +1263,27 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
             </p>
           </div>
           <div className="bg-white p-4">
-            <p className="text-xs font-medium text-slate-500">Menunggu Aktivasi</p>
+            <p className="text-xs font-medium text-slate-500">Masa Trial</p>
             <p className="font-mono-num mt-1 text-2xl font-bold text-blue-700">
-              {metrics.unusedCount}
+              {metrics.trialCount}
             </p>
           </div>
           <div className="bg-white p-4">
-            <p className="text-xs font-medium text-slate-500">Dinonaktifkan</p>
+            <p className="text-xs font-medium text-slate-500">Paket Sewa</p>
+            <p className="font-mono-num mt-1 text-2xl font-bold text-teal-700">
+              {metrics.rentalCount}
+            </p>
+          </div>
+          <div className="bg-white p-4">
+            <p className="text-xs font-medium text-slate-500">Habis / Kunci</p>
             <p className="font-mono-num mt-1 text-2xl font-bold text-red-700">
-              {metrics.disabledCount}
+              {metrics.expiredCount}
+            </p>
+          </div>
+          <div className="bg-white p-4">
+            <p className="text-xs font-medium text-slate-500">Menunggu</p>
+            <p className="font-mono-num mt-1 text-2xl font-bold text-slate-700">
+              {metrics.unusedCount}
             </p>
           </div>
         </div>
@@ -1322,6 +1551,164 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
           })()}
         </section>
 
+        {/* Kontak Penjual & Pengaturan Harga Paket Sewa / Permanen */}
+        <section className="mt-6 ft-card p-5 sm:p-6">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200/80">
+                <MessageCircle className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-slate-900 sm:text-base">
+                  Kontak Penjual &amp; Harga Paket (Sewa / Permanen)
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Atur nomor WhatsApp dan harga tiap paket (1 Bulan, 3 Bulan, 6 Bulan, Permanen). Otomatis tampil pada layar terkunci &amp; pengingat H-7 pembeli.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <form onSubmit={handleSaveSellerContact} className="mt-4 space-y-5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+              <div className="sm:col-span-5">
+                <label
+                  htmlFor="seller-contact-name"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Nama Penjual / Admin
+                </label>
+                <input
+                  id="seller-contact-name"
+                  type="text"
+                  value={contactSellerName}
+                  onChange={(e) => setContactSellerName(e.target.value)}
+                  maxLength={SELLER_CONTACT_NAME_MAX}
+                  placeholder="Mis. Admin PAMSIMAS Digital"
+                  className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-7">
+                <label
+                  htmlFor="seller-contact-wa"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Nomor WhatsApp Penjual
+                </label>
+                <input
+                  id="seller-contact-wa"
+                  type="tel"
+                  value={contactSellerWa}
+                  onChange={(e) => setContactSellerWa(e.target.value)}
+                  maxLength={SELLER_CONTACT_WA_MAX}
+                  placeholder="Contoh: 081234567890"
+                  className="font-mono-num mt-1 h-10 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="border-t border-slate-100 pt-4">
+              <p className="text-xs font-bold text-slate-800">
+                Daftar Harga Paket Langganan
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                Kosongkan atau isi 0 jika ingin menampilkan &ldquo;Hubungi penjual&rdquo;. Matikan centang jika paket tidak ditawarkan.
+              </p>
+
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {SUBSCRIPTION_PLANS.map((plan) => {
+                  const cfg = planPricing[plan.key];
+                  return (
+                    <div
+                      key={plan.key}
+                      className={`rounded-xl border p-3.5 transition-colors ${
+                        cfg.enabled
+                          ? 'border-slate-200 bg-slate-50/60'
+                          : 'border-slate-200 bg-slate-100/70 opacity-70'
+                      }`}
+                    >
+                      <label className="flex items-center justify-between gap-2 cursor-pointer">
+                        <span className="text-xs font-bold text-slate-900">
+                          {plan.label}
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={cfg.enabled}
+                          onChange={(e) =>
+                            handleTogglePlanEnabled(plan.key, e.target.checked)
+                          }
+                          className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                        />
+                      </label>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        {plan.description}
+                      </p>
+                      <div className="mt-2.5">
+                        <label
+                          htmlFor={`plan-price-${plan.key}`}
+                          className="sr-only"
+                        >
+                          Harga {plan.label}
+                        </label>
+                        <div className="relative">
+                          <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500">
+                            Rp
+                          </span>
+                          <input
+                            id={`plan-price-${plan.key}`}
+                            type="text"
+                            inputMode="numeric"
+                            value={cfg.priceRp > 0 ? String(cfg.priceRp) : ''}
+                            onChange={(e) =>
+                              handleUpdatePlanPrice(plan.key, e.target.value)
+                            }
+                            disabled={!cfg.enabled}
+                            placeholder="0"
+                            className="font-mono-num h-9 w-full rounded-lg border border-slate-300 bg-white pl-8 pr-2.5 text-sm font-semibold text-slate-900 focus:border-blue-600 focus:outline-none disabled:bg-slate-100"
+                          />
+                        </div>
+                        <p className="mt-1 text-[11px] font-medium text-emerald-700">
+                          {cfg.enabled
+                            ? formatRupiahPrice(cfg.priceRp)
+                            : 'Tidak ditampilkan'}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                {contactNotice && (
+                  <p
+                    role="status"
+                    className={`text-xs font-medium ${
+                      contactNotice.type === 'success'
+                        ? 'text-emerald-800'
+                        : 'text-red-700'
+                    }`}
+                  >
+                    {contactNotice.text}
+                  </p>
+                )}
+              </div>
+              <button
+                type="submit"
+                disabled={isSavingContact}
+                className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-60 whitespace-nowrap"
+              >
+                <Check className="h-4 w-4 shrink-0" />
+                <span>
+                  {isSavingContact ? 'Menyimpan...' : 'Simpan Kontak & Harga Paket'}
+                </span>
+              </button>
+            </div>
+          </form>
+        </section>
+
         {/* Daftar Pembeli & Kode Aktivasi */}
         <section className="mt-6 ft-card overflow-hidden">
           <div className="flex flex-col gap-3 border-b border-slate-100 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
@@ -1330,6 +1717,9 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
                 [
                   { id: 'all', label: `Semua (${metrics.total})` },
                   { id: 'active', label: `Aktif (${metrics.activeCount})` },
+                  { id: 'trial', label: `Trial (${metrics.trialCount})` },
+                  { id: 'rental', label: `Sewa (${metrics.rentalCount})` },
+                  { id: 'expired', label: `Habis (${metrics.expiredCount})` },
                   { id: 'unused', label: `Menunggu (${metrics.unusedCount})` },
                   { id: 'disabled', label: `Nonaktif (${metrics.disabledCount})` },
                 ] as Array<{ id: SellerFilterTab; label: string }>
@@ -1418,19 +1808,52 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
             </div>
           ) : (
             <div className="divide-y divide-slate-100">
-              {filteredItems.map(({ codeDoc, tenant, note, effectiveState }) => {
-                const statusText =
-                  effectiveState === 'active'
-                    ? 'Aktif'
-                    : effectiveState === 'unused'
-                    ? 'Menunggu Aktivasi'
-                    : 'Dinonaktifkan';
-                const statusColor =
-                  effectiveState === 'active'
-                    ? 'text-emerald-700'
-                    : effectiveState === 'unused'
-                    ? 'text-blue-700'
-                    : 'text-red-700';
+              {filteredItems.map(({ codeDoc, tenant, trialState, note, effectiveState }) => {
+                const isTrialMode =
+                  effectiveState === 'active' &&
+                  (trialState?.mode === 'trial_active' ||
+                    trialState?.mode === 'trial_warning' ||
+                    trialState?.mode === 'trial_expired');
+                const isRentalMode =
+                  effectiveState === 'active' &&
+                  (trialState?.mode === 'rental_active' ||
+                    trialState?.mode === 'rental_warning' ||
+                    trialState?.mode === 'rental_expired');
+                const hasExpiry = isTrialMode || isRentalMode;
+                const isExpiredRow =
+                  trialState?.mode === 'trial_expired' ||
+                  trialState?.mode === 'rental_expired';
+                const isWarningRow =
+                  trialState?.mode === 'trial_warning' ||
+                  trialState?.mode === 'rental_warning';
+
+                let statusText = 'Aktif Permanen';
+                let statusColor = 'text-emerald-700';
+                if (effectiveState === 'disabled') {
+                  statusText = 'Dinonaktifkan';
+                  statusColor = 'text-red-700';
+                } else if (effectiveState === 'unused') {
+                  statusText = 'Menunggu Aktivasi';
+                  statusColor = 'text-blue-700';
+                } else if (trialState?.mode === 'trial_expired') {
+                  statusText = 'Trial Habis (Terkunci)';
+                  statusColor = 'text-red-700';
+                } else if (trialState?.mode === 'rental_expired') {
+                  statusText = `${trialState.planLabel} Habis`;
+                  statusColor = 'text-red-700';
+                } else if (trialState?.mode === 'trial_warning') {
+                  statusText = `Trial Segera Habis · ${trialState.remainingDays} hr`;
+                  statusColor = 'text-amber-700';
+                } else if (trialState?.mode === 'rental_warning') {
+                  statusText = `${trialState.planLabel} · sisa ${trialState.remainingDays} hr`;
+                  statusColor = 'text-amber-700';
+                } else if (trialState?.mode === 'trial_active') {
+                  statusText = `Trial · ${trialState.remainingDays} hr lagi`;
+                  statusColor = 'text-blue-700';
+                } else if (trialState?.mode === 'rental_active') {
+                  statusText = `${trialState.planLabel} · ${trialState.remainingDays} hr lagi`;
+                  statusColor = 'text-teal-700';
+                }
 
                 return (
                   <div
@@ -1461,6 +1884,27 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
                           <span>Admin: {tenant.ownerEmail}</span>
                         ) : (
                           <span>Belum diklaim pembeli</span>
+                        )}
+                        {hasExpiry && trialState?.trialEndsAtMs && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span
+                              className={
+                                isExpiredRow
+                                  ? 'font-semibold text-red-700'
+                                  : isWarningRow
+                                  ? 'font-semibold text-amber-800'
+                                  : 'text-slate-600'
+                              }
+                            >
+                              {isExpiredRow
+                                ? 'Berakhir'
+                                : isRentalMode
+                                ? 'Aktif s.d.'
+                                : 'Batas trial'}
+                              : {formatTrialEndDate(trialState.trialEndsAtMs)}
+                            </span>
+                          </>
                         )}
                         <span aria-hidden="true">·</span>
                         <span className="font-mono-num">
@@ -1508,6 +1952,30 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
                               ? 'Disalin'
                               : 'Salin Pesan WA'}
                           </span>
+                        </button>
+                      )}
+
+                      {tenant && (isTrialMode || isRentalMode) && (
+                        <button
+                          type="button"
+                          onClick={() => openActivatePlanModal(codeDoc, tenant)}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-700 px-2.5 text-[11px] font-bold text-white whitespace-nowrap hover:bg-emerald-800 sm:gap-1.5 sm:text-xs"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                          <span>
+                            {isRentalMode ? 'Perpanjang / Paket' : 'Aktifkan Paket'}
+                          </span>
+                        </button>
+                      )}
+
+                      {tenant && isTrialMode && (
+                        <button
+                          type="button"
+                          onClick={() => requestExtendTrial(codeDoc, tenant)}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 text-[11px] font-semibold text-blue-800 whitespace-nowrap hover:bg-blue-100 sm:px-2.5 sm:text-xs"
+                        >
+                          <CalendarPlus className="h-3.5 w-3.5 shrink-0" />
+                          <span>+{FREE_TRIAL_DAYS} Hari</span>
                         </button>
                       )}
 
@@ -2048,6 +2516,147 @@ export const SellerPanelPage: React.FC<SellerPanelPageProps> = ({
                   <Trash2 className="h-3.5 w-3.5" />
                   <span>
                     {isDeletingTenant ? 'Menghapus Permanen...' : 'Hapus Permanen'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal Aktifkan / Perpanjang Paket Sewa atau Permanen */}
+      {planTarget && (() => {
+        const currentMeta = SUBSCRIPTION_PLANS.find((p) => p.key === selectedActivatePlan);
+        const existingActiveEnd =
+          planTarget.tenant.subscriptionStatus === 'rental' &&
+          typeof planTarget.tenant.subscriptionEndsAtMs === 'number'
+            ? planTarget.tenant.subscriptionEndsAtMs
+            : 0;
+        const baseMs = Math.max(Date.now(), existingActiveEnd);
+        const previewEndMs =
+          currentMeta && currentMeta.durationDays !== null
+            ? baseMs + currentMeta.durationDays * MS_PER_DAY
+            : null;
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="activate-plan-modal-title"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          >
+            <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-xl sm:p-6">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2
+                    id="activate-plan-modal-title"
+                    className="text-base font-extrabold text-slate-900"
+                  >
+                    Pilih Paket Aktivasi Pembeli
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    {planTarget.tenant.name} · Kode {planTarget.codeDoc.code}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPlanTarget(null)}
+                  disabled={isActivatingPlan}
+                  aria-label="Tutup modal paket"
+                  className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-4 space-y-2">
+                {SUBSCRIPTION_PLANS.map((plan) => {
+                  const cfg = planPricing[plan.key];
+                  const active = selectedActivatePlan === plan.key;
+                  return (
+                    <button
+                      key={plan.key}
+                      type="button"
+                      onClick={() => setSelectedActivatePlan(plan.key)}
+                      disabled={isActivatingPlan}
+                      className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-3 text-left transition-colors ${
+                        active
+                          ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-inset ring-emerald-600/20'
+                          : 'border-slate-200 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900">
+                          {plan.label}
+                          {!cfg.enabled && (
+                            <span className="ml-1.5 text-[10px] font-medium text-slate-400">
+                              (disembunyikan di pembeli)
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {plan.description}
+                        </p>
+                      </div>
+                      <span className="font-mono-num shrink-0 text-xs font-extrabold text-emerald-700">
+                        {formatRupiahPrice(cfg.priceRp)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700">
+                {previewEndMs ? (
+                  <p>
+                    Masa aktif baru berlaku s.d.{' '}
+                    <strong className="text-slate-900">
+                      {formatTrialEndDate(previewEndMs)}
+                    </strong>
+                    {existingActiveEnd > Date.now()
+                      ? ' (ditambahkan dari sisa masa aktif saat ini).'
+                      : '.'}
+                  </p>
+                ) : (
+                  <p>
+                    Akses aplikasi akan{' '}
+                    <strong className="text-emerald-800">
+                      aktif permanen tanpa batas waktu
+                    </strong>
+                    .
+                  </p>
+                )}
+              </div>
+
+              {planModalError && (
+                <div
+                  role="alert"
+                  className="mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+                >
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{planModalError}</span>
+                </div>
+              )}
+
+              <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <button
+                  type="button"
+                  onClick={() => setPlanTarget(null)}
+                  disabled={isActivatingPlan}
+                  className="inline-flex h-10 items-center justify-center rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleConfirmActivatePlan()}
+                  disabled={isActivatingPlan}
+                  className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-4 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-60"
+                >
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>
+                    {isActivatingPlan
+                      ? 'Mengaktifkan...'
+                      : `Aktifkan ${currentMeta?.label || 'Paket'}`}
                   </span>
                 </button>
               </div>

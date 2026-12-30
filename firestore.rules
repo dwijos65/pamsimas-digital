@@ -116,7 +116,9 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'tenantId', 'name', 'slug', 'ownerUid', 'ownerEmail',
-          'status', 'activationCodeId', 'activePeriode', 'periodes',
+          'status', 'subscriptionStatus', 'subscriptionPlan', 'subscriptionEndsAtMs',
+          'lastActivatedPriceRp', 'trialStartedAtMs', 'trialEndsAtMs', 'activatedPaidAtMs',
+          'activationCodeId', 'activePeriode', 'periodes',
           'fineConfig', 'tariffConfig', 'adminFeeConfig', 'organizationProfile',
           'createdAt', 'updatedAt'
         ]) &&
@@ -126,6 +128,13 @@ service cloud.firestore {
         isValidId(data.ownerUid) &&
         isValidEmail(data.ownerEmail) &&
         data.status in ['active', 'disabled'] &&
+        (!('subscriptionStatus' in data) || data.subscriptionStatus in ['trial', 'rental', 'paid']) &&
+        (!('subscriptionPlan' in data) || data.subscriptionPlan in ['trial', 'rent_1m', 'rent_3m', 'rent_6m', 'paid']) &&
+        (!('subscriptionEndsAtMs' in data) || (data.subscriptionEndsAtMs is number && data.subscriptionEndsAtMs >= 0)) &&
+        (!('lastActivatedPriceRp' in data) || (data.lastActivatedPriceRp is number && data.lastActivatedPriceRp >= 0 && data.lastActivatedPriceRp <= 100000000)) &&
+        (!('trialStartedAtMs' in data) || (data.trialStartedAtMs is number && data.trialStartedAtMs >= 0)) &&
+        (!('trialEndsAtMs' in data) || (data.trialEndsAtMs is number && data.trialEndsAtMs >= 0)) &&
+        (!('activatedPaidAtMs' in data) || (data.activatedPaidAtMs is number && data.activatedPaidAtMs >= 0)) &&
         isValidCodeKey(data.activationCodeId) &&
         data.activePeriode is string && data.activePeriode.size() <= 60 &&
         data.periodes is list && data.periodes.size() <= 60 &&
@@ -136,6 +145,49 @@ service cloud.firestore {
         (!('organizationProfile' in data) || isValidOrganizationProfile(data.organizationProfile)) &&
         isValidTimestamp(data.createdAt) &&
         isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPlanPricingItem(item) {
+      return item is map &&
+        item.keys().hasAll(['enabled', 'priceRp']) &&
+        item.keys().hasOnly(['enabled', 'priceRp']) &&
+        item.enabled is bool &&
+        item.priceRp is number && item.priceRp >= 0 && item.priceRp <= 100000000;
+    }
+
+    function isValidPlanPricingConfig(cfg) {
+      return cfg is map &&
+        cfg.keys().hasOnly(['rent_1m', 'rent_3m', 'rent_6m', 'paid']) &&
+        (!('rent_1m' in cfg) || isValidPlanPricingItem(cfg.rent_1m)) &&
+        (!('rent_3m' in cfg) || isValidPlanPricingItem(cfg.rent_3m)) &&
+        (!('rent_6m' in cfg) || isValidPlanPricingItem(cfg.rent_6m)) &&
+        (!('paid' in cfg) || isValidPlanPricingItem(cfg.paid));
+    }
+
+    function isValidSellerContactConfig(data) {
+      return data.keys().hasAll(['sellerWa', 'sellerName', 'updatedAt']) &&
+        data.keys().hasOnly(['sellerWa', 'sellerName', 'planPricing', 'updatedAt']) &&
+        data.sellerWa is string && data.sellerWa.size() <= 30 &&
+        data.sellerName is string && data.sellerName.size() <= 80 &&
+        (!('planPricing' in data) || isValidPlanPricingConfig(data.planPricing)) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isTenantNotExpired(tenantData) {
+      return !('subscriptionStatus' in tenantData) ||
+        tenantData.subscriptionStatus == 'paid' ||
+        (
+          tenantData.subscriptionStatus == 'trial' &&
+          'trialEndsAtMs' in tenantData &&
+          tenantData.trialEndsAtMs is number &&
+          tenantData.trialEndsAtMs > request.time.toMillis()
+        ) ||
+        (
+          tenantData.subscriptionStatus == 'rental' &&
+          'subscriptionEndsAtMs' in tenantData &&
+          tenantData.subscriptionEndsAtMs is number &&
+          tenantData.subscriptionEndsAtMs > request.time.toMillis()
+        );
     }
 
     function isValidTenantPeriod(data) {
@@ -340,7 +392,8 @@ service cloud.firestore {
         isSeller() || (
           exists(/databases/$(database)/documents/tenants/$(tenantId)) &&
           get(/databases/$(database)/documents/tenants/$(tenantId)).data.ownerUid == request.auth.uid &&
-          get(/databases/$(database)/documents/tenants/$(tenantId)).data.status == 'active'
+          get(/databases/$(database)/documents/tenants/$(tenantId)).data.status == 'active' &&
+          isTenantNotExpired(get(/databases/$(database)/documents/tenants/$(tenantId)).data)
         )
       );
     }
@@ -349,6 +402,7 @@ service cloud.firestore {
       return isSignedIn() &&
         exists(/databases/$(database)/documents/tenants/$(tenantId)) &&
         get(/databases/$(database)/documents/tenants/$(tenantId)).data.status == 'active' &&
+        isTenantNotExpired(get(/databases/$(database)/documents/tenants/$(tenantId)).data) &&
         exists(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid)) &&
         get(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid)).data.role == 'treasurer' &&
         get(/databases/$(database)/documents/tenants/$(tenantId)/members/$(request.auth.uid)).data.status == 'active';
@@ -577,6 +631,13 @@ service cloud.firestore {
         incoming().updatedAt == request.time && (
           isSeller() || (
             incoming().ownerUid == request.auth.uid &&
+            incoming().subscriptionStatus == 'trial' &&
+            incoming().trialStartedAtMs is number &&
+            incoming().trialEndsAtMs is number &&
+            incoming().trialStartedAtMs >= request.time.toMillis() - 86400000 &&
+            incoming().trialEndsAtMs > incoming().trialStartedAtMs &&
+            incoming().trialEndsAtMs <= incoming().trialStartedAtMs + (31 * 86400000) &&
+            incoming().trialEndsAtMs <= request.time.toMillis() + (31 * 86400000) &&
             exists(/databases/$(database)/documents/activationCodes/$(incoming().activationCodeId)) &&
             get(/databases/$(database)/documents/activationCodes/$(incoming().activationCodeId)).data.status == 'unused' &&
             get(/databases/$(database)/documents/activationCodes/$(incoming().activationCodeId)).data.boundVillageName == incoming().name &&
@@ -596,13 +657,18 @@ service cloud.firestore {
         incoming().slug == existing().slug &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
-          // Action 1: Seller enables, disables, or renames workspace
+          // Action 1: Seller enables, disables, renames, activates rental/paid plan, or extends trial
           (
             isSeller() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'name', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'name', 'subscriptionStatus', 'subscriptionPlan',
+              'subscriptionEndsAtMs', 'lastActivatedPriceRp',
+              'trialStartedAtMs', 'trialEndsAtMs', 'activatedPaidAtMs', 'updatedAt'
+            ])
           ) ||
-          // Action 2: Active buyer admin or active treasurer updates workspace settings/periods
+          // Action 2: Active (non-expired) buyer admin or active treasurer updates workspace settings/periods
           (
+            isTenantNotExpired(existing()) &&
             (
               (existing().ownerUid == request.auth.uid && existing().status == 'active') ||
               isActiveTenantTreasurer(tenantId)
@@ -870,6 +936,17 @@ service cloud.firestore {
             )
           );
       }
+    }
+
+    // Signed-in readable Seller contact configuration for trial warning banners & lock screen
+    match /publicConfig/{docId} {
+      allow get: if isSignedIn() && docId == 'seller';
+      allow list: if false;
+      allow create, update: if isSeller() &&
+        docId == 'seller' &&
+        isValidSellerContactConfig(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
     }
   }
 }

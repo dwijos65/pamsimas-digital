@@ -215,6 +215,36 @@
           "enum": ["active", "disabled"],
           "description": "Workspace status controlled by the Seller."
         },
+        "subscriptionStatus": {
+          "type": "string",
+          "enum": ["trial", "rental", "paid"],
+          "description": "License mode: 30-day free trial, time-limited rental, or permanent paid license."
+        },
+        "subscriptionPlan": {
+          "type": "string",
+          "enum": ["trial", "rent_1m", "rent_3m", "rent_6m", "paid"],
+          "description": "Selected package plan identifier."
+        },
+        "subscriptionEndsAtMs": {
+          "type": "number",
+          "description": "Unix epoch ms when a rental subscription expires."
+        },
+        "lastActivatedPriceRp": {
+          "type": "number",
+          "description": "Configured package price recorded when Seller last activated a plan."
+        },
+        "trialStartedAtMs": {
+          "type": "number",
+          "description": "Unix epoch ms when the 30-day free trial started."
+        },
+        "trialEndsAtMs": {
+          "type": "number",
+          "description": "Unix epoch ms when the 30-day free trial expires."
+        },
+        "activatedPaidAtMs": {
+          "type": "number",
+          "description": "Unix epoch ms when the Seller activated the paid or rental license."
+        },
         "activationCodeId": {
           "type": "string",
           "minLength": 4,
@@ -557,6 +587,21 @@
         "photoId", "tenantId", "periodeName", "noMeter", "photoDataUrl",
         "sizeBytes", "width", "height", "capturedAtMs", "capturedBy", "updatedAt"
       ]
+    },
+    "SellerContactConfig": {
+      "title": "SellerContactConfig",
+      "description": "Seller contact info displayed in buyer trial expiration warning banners and lock screens.",
+      "type": "object",
+      "properties": {
+        "sellerWa": { "type": "string", "maxLength": 30 },
+        "sellerName": { "type": "string", "maxLength": 80 },
+        "planPricing": {
+          "type": "object",
+          "description": "Configurable enabled flag and Rupiah price for each rental/permanent package (rent_1m, rent_3m, rent_6m, paid)."
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sellerWa", "sellerName", "updatedAt"]
     }
   },
   "firestore": {
@@ -619,6 +664,10 @@
     "/tenants/{tenantId}/meterPhotos/{photoId}": {
       "schema": { "$ref": "#/entities/MeterPhoto" },
       "description": "Optional compressed JPEG meter dial photos per customer and billing period."
+    },
+    "/publicConfig/{docId}": {
+      "schema": { "$ref": "#/entities/SellerContactConfig" },
+      "description": "Signed-in readable seller contact info for free trial warnings and activation requests."
     }
   }
 }
